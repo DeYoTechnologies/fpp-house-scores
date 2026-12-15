@@ -1,0 +1,33 @@
+<?php
+$cfgFile = "/home/fpp/media/config/house-scores.json";
+$stFile = "/home/fpp/media/config/house-scores-status.json";
+$msg = "";
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cfg'])) {
+    $j = json_decode($_POST['cfg'], true);
+    if ($j === null) { $msg = "Not saved: that isn't valid JSON."; }
+    else {
+        file_put_contents($cfgFile, json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        exec("/bin/bash " . escapeshellarg(dirname(__FILE__) . "/scripts/postStart.sh") . " > /dev/null 2>&1");
+        $msg = "Saved and restarted.";
+    }
+}
+$cfg = file_exists($cfgFile) ? file_get_contents($cfgFile) : file_get_contents(dirname(__FILE__) . "/config.default.json");
+$st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : null;
+?>
+<div class="container-fluid">
+<h2>House Scores</h2>
+<?php if ($msg) echo "<p><b>" . htmlspecialchars($msg) . "</b></p>"; ?>
+<h4>Status</h4>
+<?php if (!$st) { echo "<p>No status yet (the service writes one after its first check).</p>"; } else { ?>
+<p>Last check: <?php echo htmlspecialchars($st['updated']); ?> &middot; <?php echo $st['live'] ? "<b>GAME LIVE</b>" : "no live game"; ?></p>
+<ul><?php foreach ($st['games'] as $g) echo "<li>" . htmlspecialchars($g['team'] . ": " . $g['summary']) . "</li>"; ?>
+<?php if (!count($st['games'])) echo "<li>No tracked games today.</li>"; ?></ul>
+<?php } ?>
+<h4>Settings</h4>
+<form method="post">
+<textarea name="cfg" rows="12" style="width:100%;font-family:monospace"><?php echo htmlspecialchars($cfg); ?></textarea>
+<p><input type="submit" class="buttons" value="Save and restart"></p>
+</form>
+<p>Celebrations: make a playlist named <code>Sports - utah_fb_td</code> (etc.) and it will be used inside house_hours;
+otherwise the window does its own flash. Log: /home/fpp/media/logs/house-scores.log</p>
+</div>

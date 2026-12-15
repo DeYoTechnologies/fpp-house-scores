@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "teams": ["utah_fb", "uk_mbb", "usu_mbb"],
+  "overlay_model": "Window-Matrix",
+  "fpp_url": "http://127.0.0.1",
+  "playlist_prefix": "Sports - ",
+  "house_hours": ["08:00", "00:00"],
+  "final_hold_min": 30
+}

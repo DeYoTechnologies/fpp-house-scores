@@ -1,0 +1,18 @@
+{
+  "repoName": "fpp-house-scores",
+  "name": "House Scores",
+  "author": "DeYo Technologies",
+  "description": "Live college scores on the window matrix (Pixel Overlay Model) with whole-house celebrations: Utah football, Kentucky and Utah State basketball. Data: ESPN's public scoreboard feed.",
+  "homeURL": "https://github.com/deyotay/fpp-house-scores",
+  "srcURL": "https://github.com/deyotay/fpp-house-scores.git",
+  "bugURL": "https://github.com/deyotay/fpp-house-scores/issues",
+  "allowUpdates": 1,
+  "versions": [
+    {
+      "minFPPVersion": "6.0",
+      "maxFPPVersion": "0",
+      "branch": "main",
+      "sha": ""
+    }
+  ]
+}

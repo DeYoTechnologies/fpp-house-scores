@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""House Scores daemon - runs forever on the FPP box (started by scripts/postStart.sh after fppd starts).
+
+Config : /home/fpp/media/config/house-scores.json  (copied from config.default.json on first run;
+         edit it from the plugin's status page in the FPP UI)
+Status : /home/fpp/media/config/house-scores-status.json  (shown on the status page)
+Log    : /home/fpp/media/logs/house-scores.log
+Records: /home/fpp/media/logs/house-scores-games/*.jsonl  (every ESPN snapshot, for replaying games later)
+"""
+import fcntl, json, os, shutil, sys, time
+from datetime import datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import score_engine as se
+from fpp_output import FppOutput
+
+MEDIA = os.environ.get("FPP_MEDIA", "/home/fpp/media")
+CFG = os.path.join(MEDIA, "config", "house-scores.json")
+STATUS = os.path.join(MEDIA, "config", "house-scores-status.json")
+RECORDS = os.path.join(MEDIA, "logs", "house-scores-games")
+
+
+def log(msg):
+    print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}", flush=True)
+
+
+def load_cfg():
+    if not os.path.exists(CFG):
+        os.makedirs(os.path.dirname(CFG), exist_ok=True)
+        shutil.copy(os.path.join(HERE, "config.default.json"), CFG)
+    with open(CFG) as f:
+        return json.load(f)
+
+
+def write_status(games, any_live, cfg):
+    st = {"updated": datetime.now().isoformat(timespec="seconds"), "enabled": cfg.get("enabled", True),
+          "live": any_live,
+          "games": [{"team": t["key"], "summary": g.summary(), "state": g.state, "start_utc": g.start}
+                    for t, ev, g in games]}
+    tmp = STATUS + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f, indent=1)
+    os.replace(tmp, STATUS)
+
+
+def main():
+    lock = open("/tmp/house-scores.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)      # one copy only
+    except OSError:
+        log("already running")
+        return
+    cfg = load_cfg()
+    log(f"House Scores starting, teams: {cfg.get('teams')}")
+    while not cfg.get("enabled", True):                       # paused from the status page
+        write_status([], False, cfg)
+        time.sleep(300)
+        cfg = load_cfg()
+    teams = [t for t in se.TEAMS if t["key"] in cfg.get("teams", [])]
+    out = FppOutput(cfg, log=log)
+    se.run_live(out, record_dir=RECORDS, teams=teams, log=log,
+                status_cb=lambda games, live: write_status(games, live, load_cfg()))
+
+
+if __name__ == "__main__":
+    while True:                     # crash guard: log it, wait, start over
+        try:
+            main()
+            break
+        except Exception as e:
+            log(f"crashed: {e!r} - restarting in 60 s")
+            time.sleep(60)
