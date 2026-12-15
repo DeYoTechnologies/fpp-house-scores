@@ -4,7 +4,7 @@ Basketball: plays sampled every 15 s of real time (play wallclock), like the liv
 
     python3 summary_to_replay.py SUMMARY.json TEAM_KEY OUT.jsonl
 """
-import json, sys
+import json, os, sys
 from datetime import datetime
 
 def snap(gid, comps, us_score_by_id, period, clock, name, detail, state):
@@ -17,7 +17,11 @@ def snap(gid, comps, us_score_by_id, period, clock, name, detail, state):
             "status": {"period": period, "displayClock": clock,
                        "type": {"state": state, "name": name, "shortDetail": detail, "completed": state == "post"}}}
 
-def convert(summary, team_key):
+def convert(summary, team_key, kind=None, periods=None):
+    import score_engine as se
+    t = {x["key"]: x for x in se.TEAMS}.get(team_key, {})
+    kind = kind or t.get("kind", "football")
+    periods = periods or t.get("periods", 4)
     comp = summary["header"]["competitions"][0]
     comps = comp["competitors"]
     gid = summary["header"]["id"]
@@ -29,8 +33,28 @@ def convert(summary, team_key):
     zero = {home: 0, away: 0}
     add(zero, 0, "0:00", "STATUS_SCHEDULED", "", "pre", 0)
     add(zero, 1, "", "STATUS_IN_PROGRESS", "", "in", 60)
-    if "scoringPlays" in summary and summary["header"]["competitions"][0].get("competitors") and \
-            "football" in json.dumps(summary["header"].get("league", {})).lower() or "drives" in summary:
+    if kind == "soccer":
+        sc = dict(zero); last_p = 1
+        def mins(clk):
+            c = (clk or "0").replace("'", "").split("+")
+            return sum(float(x or 0) for x in c)
+        for k in summary.get("keyEvents", []):
+            typ = (k.get("type") or {}).get("text", "")
+            p = (k.get("period") or {}).get("number", 1)
+            m = mins((k.get("clock") or {}).get("displayValue"))
+            at = 60 + m * 60 + (15 * 60 if p >= 2 else 0)          # 15 min halftime
+            if typ == "Halftime":
+                add(sc, 1, "45'", "STATUS_HALFTIME", "Halftime", "in", at)
+            elif k.get("scoringPlay"):
+                tid = str((k.get("team") or {}).get("id"))
+                if tid in sc:
+                    sc = dict(sc); sc[tid] += 1
+                add(sc, p, (k.get("clock") or {}).get("displayValue", ""), "STATUS_IN_PROGRESS", "", "in", at)
+            last_p = max(last_p, p)
+        final = {c["id"]: int(c.get("score") or 0) for c in comps}
+        add(final, last_p, "90'", "STATUS_FULL_TIME", "FT", "post", rows[-1]["t"] + 120)
+        return rows
+    if kind == "football":
         per_len, real = 900, 3.4                   # 15 min quarters, ~3.4 real s per game s
         last_p, sc = 1, dict(zero)
         def gt(p, clk):
@@ -54,8 +78,9 @@ def convert(summary, team_key):
             w = datetime.fromisoformat(p["wallclock"].replace("Z", "+00:00")).timestamp() - t0 + 60
             per = p["period"]["number"]
             if per != last_p:
-                add(sc, last_p, "0:00", "STATUS_HALFTIME" if last_p == 1 else "STATUS_END_PERIOD",
-                    "Halftime" if last_p == 1 else "End of 2nd Half", "in", last_poll + 15)
+                half = last_p == periods // 2
+                add(sc, last_p, "0:00", "STATUS_HALFTIME" if half else "STATUS_END_PERIOD",
+                    "Halftime" if half else f"End of period {last_p}", "in", last_poll + 15)
                 last_p = per
             sc = {home: p["homeScore"], away: p["awayScore"]}
             cur = (per, p["clock"]["displayValue"])
@@ -67,6 +92,7 @@ def convert(summary, team_key):
 
 if __name__ == "__main__":
     s = json.load(open(sys.argv[1]))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     rows = convert(s, sys.argv[2])
     with open(sys.argv[3], "w") as f:
         for r in rows:

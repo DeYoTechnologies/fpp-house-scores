@@ -31,7 +31,7 @@ P ##. #.# ##. #.. #..|Q ### #.# #.# ##. .##|R ##. #.# ##. #.# #.#|S .## #.. .#. 
 U #.# #.# #.# #.# ###|V #.# #.# #.# #.# .#.|W #.# #.# ### ### #.#|X #.# #.# .#. #.# #.#|Y #.# #.# .#. .#. .#.
 Z ### ..# .#. #.. ###|0 ### #.# #.# #.# ###|1 .#. ##. .#. .#. ###|2 ##. ..# .#. #.. ###|3 ### ..# .## ..# ###
 4 #.# #.# ### ..# ..#|5 ### #.. ##. ..# ##.|6 .## #.. ### #.# ###|7 ### ..# .#. .#. .#.|8 ### #.# ### #.# ###
-9 ### #.# ### ..# ##.|: . # . # .|- ... ... ### ... ...|& .#. #.. .## #.# .##"""
+9 ### #.# ### ..# ##.|: . # . # .|' # # . . .|- ... ... ### ... ...|& .#. #.. .## #.# .##"""
 F5 = {}
 for chunk in _F5.replace("\n", "|").split("|"):
     k, *rows = chunk.strip().split(" ")
@@ -43,7 +43,7 @@ def text_w(s, font, gap=1):
 
 def put_text(px, s, x, y, color, font, gap=1):
     for ch in s:
-        g = font.get(ch, font.get(" ") or F5[" "])
+        g = font.get(ch) or font.get(" ") or F5[" "]
         for dy, row in enumerate(g):
             for dx, b in enumerate(row):
                 if b == "#" and 0 <= x + dx < W and 0 <= y + dy < H:
@@ -51,6 +51,7 @@ def put_text(px, s, x, y, color, font, gap=1):
         x += len(g[0]) + gap
 
 FOOTBALL = ["...#####...", ".###W#W###.", "###WWWWW###", ".###W#W###.", "...#####..."]
+SOCCER = ["..###..", ".#####.", "##.#.##", "###.###", "##.#.##", ".#####.", "..###.."]
 BASKETBALL = ["..#.#..", ".##.##.", "###.###", ".......", "###.###", ".##.##.", "..#.#.."]
 
 def icon(px, rows, x0, y0, color):
@@ -61,15 +62,22 @@ def icon(px, rows, x0, y0, color):
             elif b == "W":
                 px[y0 + dy][x0 + dx] = WHITE
 
+ORD = ["1ST", "2ND", "3RD", "4TH"]
+
 def period_text(g):
+    kind, periods = g.team["kind"], g.team.get("periods", 4)
     if g.state == "pre":
         return "SOON"
     if g.state == "post":
-        return "FINAL" if g.period <= (4 if g.team["kind"] == "football" else 2) else "F OT"
+        return "FINAL" if g.period <= periods else "F OT"
     if g.is_halftime():
         return "HALF"
-    if g.team["kind"] == "football":
-        p = ["1ST", "2ND", "3RD", "4TH"][g.period - 1] if 1 <= g.period <= 4 else "OT"
+    if kind == "soccer":
+        p = f"{g.period}H" if g.period <= 2 else ("ET" if g.period <= 4 else "PENS")
+        clock = (g.clock or "").replace(" ", "")[:5]
+        return f"{p} {clock}".strip() if p != "PENS" else p
+    if periods == 4:
+        p = ORD[g.period - 1] if 1 <= g.period <= 4 else "OT"
     else:
         p = f"{g.period}H" if g.period <= 2 else "OT"
     if g.is_period_break():
@@ -99,6 +107,8 @@ def frame(g):
                 for dx, b in enumerate(row):
                     if b == "#":
                         px[y + dy][22 + dx] = GOLD
+    elif g.team["kind"] == "soccer":
+        icon(px, SOCCER, (W - 7) // 2, 31, WHITE)
     else:
         icon(px, BASKETBALL, (W - 7) // 2, 31, BBALL)
     return px

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live sports scores for Taylor's house show - Phase 1: the score engine (no lights yet).
 
-Watches Utah football (CFP), Kentucky men's basketball and Utah State men's basketball on ESPN's free
+Watches the teams in the plugin settings (college football, NFL, college basketball, NBA, MLS) on ESPN's free
 (unofficial) scoreboard feed, turns score changes into show events, and hands them to an Output.
 Standard library only, so it can run on the FPP box itself (no pip installs).
 
@@ -16,20 +16,96 @@ real recorded game before the first live game (see PLAN.md).
 import argparse, json, os, sys, time, urllib.request, urllib.error
 from datetime import datetime, timedelta, timezone
 
-ESPN = "https://site.api.espn.com/apis/site/v2/sports/{sport}/scoreboard?dates={date}&groups={groups}&limit=500"
+ESPN_SB = "https://site.api.espn.com/apis/site/v2/sports/{sport}/scoreboard?dates={date}&limit=500"
+ESPN_TEAMS = "https://site.api.espn.com/apis/site/v2/sports/{sport}/teams?limit=1000"
+
+# ------------------------------------------------------------------------------------------- leagues
+# kind = which event rules apply; periods = regulation periods (4 quarters / 2 halves).
+# run = unanswered points that count as a run; late_lead = first period where taking the lead celebrates.
+LEAGUES = {
+    "college-football":          {"sport": "football/college-football", "groups": "80", "kind": "football", "periods": 4},
+    "nfl":                       {"sport": "football/nfl", "kind": "football", "periods": 4},
+    "mens-college-basketball":   {"sport": "basketball/mens-college-basketball", "groups": "50", "kind": "basketball",
+                                  "periods": 2, "run": 8, "late_lead": 2, "blowout": 20},
+    "womens-college-basketball": {"sport": "basketball/womens-college-basketball", "groups": "50", "kind": "basketball",
+                                  "periods": 4, "run": 8, "late_lead": 3, "blowout": 20},
+    "nba":                       {"sport": "basketball/nba", "kind": "basketball", "periods": 4, "run": 10,
+                                  "late_lead": 3, "blowout": 20},
+    "mls":                       {"sport": "soccer/usa.1", "kind": "soccer", "periods": 2},
+}
 
 # ------------------------------------------------------------------------------------------- teams
-TEAMS = [
-    # priority: lower wins the window when two games are live at once
-    {"key": "utah_fb", "label": "UTAH", "kind": "football", "sport": "football/college-football",
-     "groups": "80", "espn_id": "254", "abbr": "UTAH", "color": (255, 16, 16), "priority": 1},
-    {"key": "uk_mbb", "label": "UK", "kind": "basketball", "sport": "basketball/mens-college-basketball",
-     "groups": "50", "espn_id": "96", "abbr": "UK", "color": (32, 96, 255), "priority": 2},
-    {"key": "usu_mbb", "label": "USU", "kind": "basketball", "sport": "basketball/mens-college-basketball",
-     "groups": "50", "espn_id": "328", "abbr": "USU", "color": (90, 160, 255), "priority": 3},
+# The real list lives in the plugin settings ("teams" in house-scores.json); these are the defaults.
+# window: "live" = score on the window the whole game + in-game celebrations;
+#         "final" = no in-game window, only the final score (and a win celebration) when the game ends.
+# priority: lower wins the window when two live games overlap. color: [r,g,b] for the LEDs.
+# espn_id may be left out: the team is then looked up by league + abbr when the service starts.
+DEFAULT_TEAMS = [
+    {"key": "utah_fb",  "league": "college-football",        "abbr": "UTAH", "espn_id": "254",   "color": [255, 16, 16],  "priority": 1, "window": "live",  "enabled": True},
+    {"key": "bills",    "league": "nfl",                     "abbr": "BUF",  "espn_id": "2",     "color": [0, 70, 255],   "priority": 2, "window": "live",  "enabled": True},
+    {"key": "uk_mbb",   "league": "mens-college-basketball", "abbr": "UK",   "espn_id": "96",    "color": [32, 96, 255],  "priority": 3, "window": "live",  "enabled": True},
+    {"key": "usu_mbb",  "league": "mens-college-basketball", "abbr": "USU",  "espn_id": "328",   "color": [90, 160, 255], "priority": 4, "window": "live",  "enabled": True},
+    {"key": "clt_fc",   "league": "mls",                     "abbr": "CLT",  "espn_id": "21300", "color": [0, 140, 255],  "priority": 5, "window": "live",  "enabled": True},
+    {"key": "jazz",     "league": "nba",                     "abbr": "UTAH", "espn_id": "26",    "color": [140, 0, 255],  "priority": 6, "window": "final", "enabled": True},
+    {"key": "warriors", "league": "nba",                     "abbr": "GS",   "espn_id": "9",     "color": [255, 185, 0],  "priority": 7, "window": "final", "enabled": True},
+    {"key": "hornets",  "league": "nba",                     "abbr": "CHA",  "espn_id": "30",    "color": [0, 200, 200],  "priority": 8, "window": "final", "enabled": True},
 ]
 
-# Event -> what the house does. seq = celebration sequence on FPP (built in xLights, Phase 3);
+
+def make_team(d):
+    """Settings entry -> full team dict (league info merged in)."""
+    lg = LEAGUES[d["league"]]
+    t = dict(lg)
+    t.update(d)
+    t["espn_id"] = str(t.get("espn_id", ""))
+    t["abbr"] = str(t.get("abbr", t["key"])).upper()[:5]
+    t["label"] = t["abbr"]
+    t["color"] = tuple(t.get("color", (255, 255, 255)))
+    t.setdefault("priority", 50)
+    t.setdefault("window", "live")
+    t.setdefault("groups", "")
+    return t
+
+
+def resolve_espn_id(t, log=print):
+    """Find a team's ESPN id from its league + abbreviation (for teams added in settings without one)."""
+    url = ESPN_TEAMS.format(sport=t["sport"]) + (f"&groups={t['groups']}" if t.get("groups") else "")
+    req = urllib.request.Request(url, headers={"User-Agent": "DeYo-house-show/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = json.load(r)
+    for item in data["sports"][0]["leagues"][0]["teams"]:
+        tm = item["team"]
+        if tm.get("abbreviation", "").upper() == t["abbr"]:
+            log(f"{t['key']}: ESPN id {tm['id']} ({tm.get('displayName')})")
+            return str(tm["id"])
+    raise KeyError(f"{t['key']}: no {t['league']} team with abbreviation {t['abbr']}")
+
+
+def teams_from_config(cfg, log=print):
+    """Enabled teams from settings. Accepts the old format (a list of keys) too."""
+    raw = cfg.get("teams") or DEFAULT_TEAMS
+    defaults = {d["key"]: d for d in DEFAULT_TEAMS}
+    out = []
+    for d in raw:
+        if isinstance(d, str):                       # old format: just a key from the defaults
+            d = defaults.get(d)
+            if not d:
+                continue
+        if not d.get("enabled", True):
+            continue
+        try:
+            t = make_team(d)
+            if not t["espn_id"]:
+                t["espn_id"] = resolve_espn_id(t, log)
+            out.append(t)
+        except Exception as e:
+            log(f"skipping team {d.get('key')}: {e!r}")
+    return out
+
+
+TEAMS = [make_team(d) for d in DEFAULT_TEAMS]
+
+# Event -> what the house does. seq = celebration playlist on FPP ("Sports - <seq>");
 # None = just update the window score. {team} is filled with the team key.
 RULES = {
     "football": {
@@ -37,18 +113,20 @@ RULES = {
         "PAT": None, "SCORE": "{team}_score_small",
         "OPP_SCORE": None, "TAKE_LEAD": None, "LOSE_LEAD": None,
         "END_PERIOD": "score_card", "HALFTIME": "score_card",
-        "GAME_START": "{team}_kickoff", "WIN": "{team}_win", "LOSS": None,
+        "GAME_START": "{team}_kickoff", "WIN": "{team}_win", "LOSS": None, "DRAW": None,
     },
     "basketball": {
         "BASKET": None, "OPP_SCORE": None,
         "RUN": "{team}_run", "TAKE_LEAD": "{team}_lead", "LOSE_LEAD": None,
         "HALFTIME": "score_card", "END_PERIOD": "score_card",
-        "GAME_START": "{team}_tipoff", "WIN": "{team}_win", "LOSS": None,
+        "GAME_START": "{team}_tipoff", "WIN": "{team}_win", "LOSS": None, "DRAW": None,
+    },
+    "soccer": {
+        "GOAL": "{team}_goal", "OPP_SCORE": None, "TAKE_LEAD": None, "LOSE_LEAD": None,
+        "HALFTIME": "score_card", "END_PERIOD": None,
+        "GAME_START": "{team}_kickoff", "WIN": "{team}_win", "LOSS": None, "DRAW": None,
     },
 }
-RUN_THRESHOLD = 8          # basketball: unanswered points that count as a run
-LATE_LEAD_PERIOD = 2       # basketball: lead changes only celebrate from this period on (2nd half / OT)
-BLOWOUT_MARGIN = 20        # basketball: no run celebrations once we're up by more than this
 LEAD_COOLDOWN_S = 240      # basketball: at most one lead-change celebration per 4 real minutes (see-saw games)
 
 # ------------------------------------------------------------------------------------------- data
@@ -99,6 +177,7 @@ class Game:
         self.them_abbr = (ot.get("abbreviation") or "OPP")[:5].upper()
         self.them_color = hex_to_led(ot.get("color", ""), (200, 200, 200))
         self.us_winner = bool(us.get("winner"))
+        self.them_winner = bool(them.get("winner"))
         self.possession_us = None
         sit = comp.get("situation") or {}
         if "possession" in sit:
@@ -107,6 +186,12 @@ class Game:
     @property
     def margin(self):
         return self.us_score - self.them_score
+
+    def result(self):
+        """WIN / LOSS / DRAW for a finished game (shootouts and the like go by ESPN's winner flag)."""
+        if self.margin or not (self.us_winner or self.them_winner):
+            return "WIN" if self.margin > 0 else "LOSS" if self.margin < 0 else "DRAW"
+        return "WIN" if self.us_winner else "LOSS"
 
     def is_halftime(self):
         return "HALFTIME" in self.status_name or self.detail.lower().startswith("half")
@@ -147,8 +232,8 @@ class Detector:
             ev.append(("OPP_SCORE", {"points": dt}))
         if kind == "basketball":
             ev += self.track_run(du, dt)
-        if (du or dt) and g.state == "in":
-            if p.margin <= 0 < g.margin and (kind == "football" or g.period >= LATE_LEAD_PERIOD):
+        if (du or dt) and g.state == "in" and kind != "soccer":
+            if p.margin <= 0 < g.margin and (kind == "football" or g.period >= self.team.get("late_lead", 2)):
                 ev.append(("TAKE_LEAD", {"margin": g.margin}))
             elif p.margin > 0 >= g.margin:
                 ev.append(("LOSE_LEAD", {"margin": g.margin}))
@@ -158,12 +243,14 @@ class Detector:
             elif g.is_period_break() and not g.is_halftime() and self.break_seen != (g.period, "end"):
                 self.break_seen = (g.period, "end"); ev.append(("END_PERIOD", {"period": g.period}))
         if p.state != "post" and g.state == "post":
-            ev.append(("WIN" if g.margin > 0 else "LOSS", {"final": g.summary()}))
+            ev.append((g.result(), {"final": g.summary()}))
         return ev
 
     def classify(self, pts):
         if self.team["kind"] == "basketball":
             return "BASKET"
+        if self.team["kind"] == "soccer":
+            return "GOAL"
         if pts >= 6:            # 6 = TD; 7/8 = TD + try caught in one poll; 9+ = TD + more
             return "TD"
         return {3: "FG", 2: "SAFETY_OR_2PT", 1: "PAT"}.get(pts, "SCORE")
@@ -174,7 +261,7 @@ class Detector:
             if self.run_them:
                 self.run_fired = False
             self.run_us += du; self.run_them = 0
-            if self.run_us >= RUN_THRESHOLD and not self.run_fired:
+            if self.run_us >= self.team.get("run", 8) and not self.run_fired:
                 self.run_fired = True
                 out.append(("RUN", {"run": f"{self.run_us}-0"}))
         elif dt and not du:
@@ -192,7 +279,7 @@ def actions_for(team, events):
         out.append({"event": name, "info": info,
                     "sequence": seq.format(team=team["key"]) if seq else None})
     # one celebration per poll: keep the biggest, the rest just update the score
-    order = ["WIN", "TD", "RUN", "TAKE_LEAD", "FG", "SAFETY_OR_2PT", "SCORE", "GAME_START", "HALFTIME", "END_PERIOD"]
+    order = ["WIN", "TD", "GOAL", "RUN", "TAKE_LEAD", "FG", "SAFETY_OR_2PT", "SCORE", "GAME_START", "HALFTIME", "END_PERIOD"]
     ranked = sorted([a for a in out if a["sequence"]], key=lambda a: order.index(a["event"]) if a["event"] in order else 99)
     for a in ranked[1:]:
         a["sequence"] = None
@@ -225,7 +312,8 @@ class FppOutput:
 
 # ------------------------------------------------------------------------------------------- loop
 class Show:
-    def __init__(self, output, teams=TEAMS):
+    def __init__(self, output, teams=None):
+        teams = teams or TEAMS
         self.out = output
         self.teams = teams
         self.detectors = {t["key"]: Detector(t) for t in teams}
@@ -236,8 +324,22 @@ class Show:
     def feed(self, team, game, now=None):
         now = time.time() if now is None else now
         events = self.detectors[team["key"]].update(game)
-        if team["kind"] == "basketball" and game.margin > BLOWOUT_MARGIN:
+        if team["kind"] == "basketball" and game.margin > team.get("blowout", 20):
             events = [e for e in events if e[0] != "RUN"]
+        if team.get("window") == "final":             # quiet during the game; only the result counts
+            events = [e for e in events if e[0] in ("WIN", "LOSS", "DRAW")]
+            acts = actions_for(team, events)
+            for a in acts:
+                print(f"  [{team['key']}] {a['event']} {a['info'] or ''}")
+            try:
+                if events and not self.live:          # don't cover a live game on the window
+                    for a in acts:
+                        if a["sequence"]:
+                            self.out.celebrate(game, a["sequence"], a["event"])
+                    self.out.show_score(game)
+            except Exception as e:
+                print(f"  output error: {e}")
+            return acts
         if team["kind"] == "basketball" and any(e[0] == "TAKE_LEAD" for e in events):
             last = self.last_lead.get(team["key"], -1e9)
             if now - last < LEAD_COOLDOWN_S:
@@ -273,7 +375,9 @@ class Show:
 
 
 def fetch(team, day):
-    url = ESPN.format(sport=team["sport"], date=day.strftime("%Y%m%d"), groups=team["groups"])
+    url = ESPN_SB.format(sport=team["sport"], date=day.strftime("%Y%m%d"))
+    if team.get("groups"):
+        url += f"&groups={team['groups']}"
     req = urllib.request.Request(url, headers={"User-Agent": "DeYo-house-show/1.0"})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.load(r)
@@ -348,10 +452,10 @@ def run_live(output, record_dir=None, teams=None, status_cb=None, log=print):
         time.sleep(15 if any_live else 60 if soon else 600)
 
 
-def run_replay(path, output, speed=20.0, quiet_wait=False):
+def run_replay(path, output, speed=20.0, quiet_wait=False, teams=None):
     rows = [json.loads(l) for l in open(path) if l.strip()]
-    teams = {t["key"]: t for t in TEAMS}
-    show = Show(output)
+    teams = {t["key"]: t for t in (teams or TEAMS)}
+    show = Show(output, list(teams.values()))
     t0 = rows[0]["t"] if rows else 0
     last = t0
     for r in rows:

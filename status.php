@@ -28,6 +28,12 @@ $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : nul
 <?php if (!count($st['games'])) echo "<li>No tracked games today.</li>"; ?></ul>
 <?php } ?>
 <form method="post"><input type="hidden" name="test" value="1"><input type="submit" class="buttons" value="Test (fake Utah touchdown)"></form>
+<h4>Teams</h4>
+<ul><?php $cj = json_decode($cfg, true); foreach (($cj['teams'] ?? array()) as $t) { if (is_array($t)) echo "<li>" . htmlspecialchars($t['key'] . " - " . $t['league'] . " - window: " . ($t['window'] ?? 'live') . (empty($t['enabled']) ? " (off)" : "")) . "</li>"; } ?></ul>
+<p>To add a team: copy one team block in the settings below, change key, league (college-football, nfl,
+mens-college-basketball, womens-college-basketball, nba, mls) and abbr (ESPN's short name, e.g. BUF); you can leave
+out espn_id and it is looked up. window "live" = score on the window during the game, "final" = final score only.
+Set "enabled": false to pause a team.</p>
 <h4>Settings</h4>
 <form method="post">
 <textarea name="cfg" rows="12" style="width:100%;font-family:monospace"><?php echo htmlspecialchars($cfg); ?></textarea>

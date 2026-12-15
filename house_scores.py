@@ -34,6 +34,11 @@ def load_cfg():
         shutil.copy(os.path.join(HERE, "config.default.json"), CFG)
     with open(CFG) as f:
         user = json.load(f)
+    if user.get("teams") and all(isinstance(x, str) for x in user["teams"]):
+        # old settings format (a list of keys) -> the full team list, so new teams/leagues show up and can be edited
+        user["teams"] = cfg["teams"]
+        with open(CFG, "w") as f:
+            json.dump(user, f, indent=2)
     cel = dict(cfg.get("celebrations", {}))
     cel.update(user.get("celebrations", {}))
     cfg.update(user)
@@ -60,12 +65,13 @@ def main():
         log("already running")
         return
     cfg = load_cfg()
-    log(f"House Scores starting, teams: {cfg.get('teams')}")
+    log("House Scores starting")
     while not cfg.get("enabled", True):                       # paused from the status page
         write_status([], False, cfg)
         time.sleep(300)
         cfg = load_cfg()
-    teams = [t for t in se.TEAMS if t["key"] in cfg.get("teams", [])]
+    teams = se.teams_from_config(cfg, log)
+    log("watching: " + ", ".join(f"{t['key']} ({t['league']}, {t['window']})" for t in teams))
     out = FppOutput(cfg, log=log)
     se.run_live(out, record_dir=RECORDS, teams=teams, log=log,
                 status_cb=lambda games, live: write_status(games, live, load_cfg()))
@@ -74,7 +80,7 @@ def main():
 def run_test():
     """Status-page 'Test' button: fake Utah game on the window, a touchdown celebration, then give the window back."""
     cfg = load_cfg()
-    team = [t for t in se.TEAMS if t["key"] == "utah_fb"][0]
+    team = se.make_team(se.DEFAULT_TEAMS[0])
     def ev(us, them, detail):
         return {"id": "test", "date": "", "status": {"period": 4, "displayClock": "2:00",
                 "type": {"state": "in", "name": "STATUS_IN_PROGRESS", "shortDetail": detail}},
