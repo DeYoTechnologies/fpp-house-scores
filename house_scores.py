@@ -71,6 +71,32 @@ def main():
                 status_cb=lambda games, live: write_status(games, live, load_cfg()))
 
 
+def run_test():
+    """Status-page 'Test' button: fake Utah game on the window, a touchdown celebration, then give the window back."""
+    cfg = load_cfg()
+    team = [t for t in se.TEAMS if t["key"] == "utah_fb"][0]
+    def ev(us, them, detail):
+        return {"id": "test", "date": "", "status": {"period": 4, "displayClock": "2:00",
+                "type": {"state": "in", "name": "STATUS_IN_PROGRESS", "shortDetail": detail}},
+                "competitions": [{"competitors": [
+                    {"id": "254", "homeAway": "home", "score": str(us), "team": {"id": "254", "abbreviation": "UTAH"}},
+                    {"id": "999", "homeAway": "away", "score": str(them), "team": {"id": "999", "abbreviation": "TEST", "color": "ffc800"}}]}]}
+    out = FppOutput(cfg, log=log)
+    log("TEST: score on the window")
+    out.show_score(se.Game(ev(20, 21, "2:00 - 4th"), team))
+    time.sleep(15)
+    g = se.Game(ev(27, 21, "1:42 - 4th"), team)
+    log("TEST: touchdown")
+    out.celebrate(g, "utah_fb_td", "TD")
+    time.sleep(15)
+    out.set_state(0)
+    log("TEST: done, window back to the show")
+
+
+if __name__ == "__main__" and "--test" in sys.argv:
+    run_test()
+    sys.exit(0)
+
 if __name__ == "__main__":
     while True:                     # crash guard: log it, wait, start over
         try:

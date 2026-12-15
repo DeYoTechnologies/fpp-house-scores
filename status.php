@@ -2,6 +2,10 @@
 $cfgFile = "/home/fpp/media/config/house-scores.json";
 $stFile = "/home/fpp/media/config/house-scores-status.json";
 $msg = "";
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['test'])) {
+    exec("nohup /usr/bin/python3 " . escapeshellarg(dirname(__FILE__) . "/house_scores.py") . " --test >> /home/fpp/media/logs/house-scores.log 2>&1 &");
+    $msg = "Test started: fake Utah score on the window for 15 s, then a touchdown celebration, then the window goes back to the show.";
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cfg'])) {
     $j = json_decode($_POST['cfg'], true);
     if ($j === null) { $msg = "Not saved: that isn't valid JSON."; }
@@ -23,6 +27,7 @@ $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : nul
 <ul><?php foreach ($st['games'] as $g) echo "<li>" . htmlspecialchars($g['team'] . ": " . $g['summary']) . "</li>"; ?>
 <?php if (!count($st['games'])) echo "<li>No tracked games today.</li>"; ?></ul>
 <?php } ?>
+<form method="post"><input type="hidden" name="test" value="1"><input type="submit" class="buttons" value="Test (fake Utah touchdown)"></form>
 <h4>Settings</h4>
 <form method="post">
 <textarea name="cfg" rows="12" style="width:100%;font-family:monospace"><?php echo htmlspecialchars($cfg); ?></textarea>
