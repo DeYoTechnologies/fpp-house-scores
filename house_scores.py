@@ -26,11 +26,19 @@ def log(msg):
 
 
 def load_cfg():
+    """Defaults from the plugin, overridden by the user's file (so plugin updates can add new settings)."""
+    with open(os.path.join(HERE, "config.default.json")) as f:
+        cfg = json.load(f)
     if not os.path.exists(CFG):
         os.makedirs(os.path.dirname(CFG), exist_ok=True)
         shutil.copy(os.path.join(HERE, "config.default.json"), CFG)
     with open(CFG) as f:
-        return json.load(f)
+        user = json.load(f)
+    cel = dict(cfg.get("celebrations", {}))
+    cel.update(user.get("celebrations", {}))
+    cfg.update(user)
+    cfg["celebrations"] = cel
+    return cfg
 
 
 def write_status(games, any_live, cfg):

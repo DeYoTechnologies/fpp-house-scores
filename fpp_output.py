@@ -1,7 +1,9 @@
 """FppOutput - puts the score on the window and fires celebrations, through FPP's own REST API.
 
 Window score : PUT /api/overlays/model/<model>/data?autoEnable=Enabled   (raw RGB, 36x38, row-major from top-left)
-               fallback for older FPP: fill black + PUT .../pixel for each lit pixel
+               FPP 8.x has no /data: PUT .../mmap, then write the frame straight into fppd's shared overlay buffer
+               /dev/shm/FPP-Model-Overlay-Buffer-<model> (12-byte header: width, height, flags; flags bit 0 = dirty)
+               last resort (not on the FPP box): fill + PUT .../pixel for changed pixels
 Celebration  : if a playlist named "<prefix><sequence>" exists and we're inside house hours ->
                overlay off, POST /api/command "Insert Playlist Immediate" (pauses the show, plays, resumes),
                wait for it to finish, overlay back on with the new score.
@@ -10,7 +12,7 @@ Celebration  : if a playlist named "<prefix><sequence>" exists and we're inside 
 Release      : after the final-score hold with no live games -> overlay Disabled, show gets the window back.
 Standard library only.
 """
-import json, time, urllib.request, urllib.error, urllib.parse
+import json, mmap, os, struct, time, urllib.request, urllib.error, urllib.parse
 from datetime import datetime
 import scoreboard_art as sa
 
@@ -27,6 +29,9 @@ class FppOutput:
         self.last_score_t = 0
         self.overlay_on = False
         self.bulk_ok = None            # None = not tried yet
+        self.shm = None                # mmap of fppd's overlay buffer (FPP 8.x path)
+        self.celebrations = cfg.get("celebrations", {})   # key -> fseq name; playlists are created from this
+        self._ensured = 0
         self.last_frame = None
         self._playlists = (0, set())
 
@@ -64,13 +69,33 @@ class FppOutput:
                 self.last_frame = px
                 return
             except urllib.error.HTTPError as e:
-                if e.code == 404 and self.bulk_ok is None:
-                    # 404 = no such model OR an FPP too old for /data; tell them apart once
+                if self.bulk_ok is None:
+                    # no /data endpoint (FPP 8.x) OR no such model; tell them apart once
                     self._req("GET", self._model_path())          # raises if the model is missing
-                    self.log("FPP has no bulk overlay endpoint - using per-pixel fallback")
+                    self.log(f"FPP has no bulk overlay endpoint ({e.code}) - using the shared overlay buffer")
                     self.bulk_ok = False
                 else:
                     raise
+        if self.shm is None and self.base.startswith(("http://127.0.0.1", "http://localhost")):
+            try:
+                self._req("PUT", self._model_path("/mmap"))
+                f = open(f"/dev/shm/FPP-Model-Overlay-Buffer-{self.model}", "r+b")
+                self.shm = mmap.mmap(f.fileno(), 0)
+                f.close()
+                w, h = struct.unpack_from("<II", self.shm, 0)
+                if (w, h) != (len(px[0]), len(px)):
+                    self.log(f"overlay buffer is {w}x{h}, frame is {len(px[0])}x{len(px)}")
+            except Exception as e:
+                self.log(f"shared overlay buffer not available ({e}) - using per-pixel fallback")
+                self.shm = False
+        if self.shm:
+            if not self.overlay_on:
+                self.set_state(ENABLED)
+            self.shm[12:12 + len(raw)] = raw
+            flags, = struct.unpack_from("<I", self.shm, 8)
+            struct.pack_into("<I", self.shm, 8, flags | 1)        # dirty -> fppd flushes it on its next frame
+            self.last_frame = px
+            return
         # fallback: older FPP - send only the pixels that changed since the last frame
         prev = self.last_frame if self.overlay_on else None
         if not self.overlay_on:
@@ -109,13 +134,39 @@ class FppOutput:
             self.show_score(game)
 
     def idle(self):
+        self.playlists()               # keeps the celebration playlists in place even between games
         hold = 60 * float(self.cfg.get("final_hold_min", 30))
         if self.overlay_on and time.time() - self.last_score_t > hold:
             self.log("no live games - giving the window back to the show")
             self.set_state(DISABLED)
 
     # ---------------------------------------------------------------- helpers
+    def ensure_playlists(self):
+        """Create/refresh 'Sports - <key>' playlists from cfg['celebrations'] = {key: 'Some Seq.fseq'}."""
+        for key, fseq in self.celebrations.items():
+            name = self.prefix + key
+            try:
+                cur = self._req("GET", "/api/playlist/" + urllib.parse.quote(name))
+                items = (cur or {}).get("mainPlaylist", []) if isinstance(cur, dict) else []
+                if items and items[0].get("sequenceName") == fseq:
+                    continue
+            except urllib.error.HTTPError:
+                pass
+            body = {"name": name, "version": 3, "repeat": 0, "loopCount": 0, "empty": False, "desc": "House Scores celebration",
+                    "leadIn": [], "leadOut": [],
+                    "mainPlaylist": [{"type": "sequence", "enabled": 1, "playOnce": 0, "sequenceName": fseq}],
+                    "playlistInfo": {"total_duration": 0, "total_items": 1}}
+            try:
+                self._req("POST", "/api/playlist/" + urllib.parse.quote(name), body)
+                self.log(f"playlist '{name}' -> {fseq}")
+            except Exception as e:
+                self.log(f"could not write playlist '{name}': {e}")
+        self._playlists = (0, set())
+
     def playlists(self):
+        if time.time() - self._ensured > 600:
+            self._ensured = time.time()
+            self.ensure_playlists()
         t, names = self._playlists
         if time.time() - t > 300:
             try:
