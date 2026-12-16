@@ -50,10 +50,15 @@ def load_cfg():
         user["teams"] = cfg["teams"]
         with open(CFG, "w") as f:
             json.dump(user, f, indent=2)
-    have = {t.get("key") for t in user.get("teams", []) if isinstance(t, dict)}
-    added = [t for t in cfg["teams"] if t.get("auto_add") and t["key"] not in have and user.get("teams")]
-    if added:                                        # new temporary teams from a plugin update (e.g. a test game)
-        user["teams"] = user["teams"] + added
+    # temporary teams (e.g. a takeover test game) come and go with plugin updates: add new ones to the saved
+    # settings, and take out ones the plugin no longer offers
+    offered = {t["key"] for t in cfg["teams"] if t.get("auto_add")}
+    teams = [t for t in user.get("teams", []) if isinstance(t, dict)]
+    have = {t.get("key") for t in teams}
+    kept = [t for t in user.get("teams", []) if not (isinstance(t, dict) and t.get("auto_add") and t.get("key") not in offered)]
+    added = [t for t in cfg["teams"] if t.get("auto_add") and t["key"] not in have] if user.get("teams") else []
+    if added or len(kept) != len(user.get("teams", [])):
+        user["teams"] = kept + added
         with open(CFG, "w") as f:
             json.dump(user, f, indent=2)
     cel = dict(cfg.get("celebrations", {}))
@@ -136,7 +141,8 @@ def run_test_takeover():
     show carries on. About 4 minutes."""
     log(f"TAKEOVER TEST: starting (user id {os.getuid()})")
     cfg = load_cfg()
-    team = se.make_team([t for t in se.DEFAULT_TEAMS if t["key"] == "iu_fb"][0])
+    team = se.make_team({"key": "iu_fb", "league": "college-football", "abbr": "IU", "espn_id": "84",
+                         "color": [220, 0, 30], "priority": 0, "mode": "takeover"})   # test only, not a tracked team
     out = FppOutput(cfg, log=log)
     out.setup()
     d = Director(out, cfg, log)

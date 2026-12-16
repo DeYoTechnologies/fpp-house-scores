@@ -16,7 +16,6 @@
   },
   "teams": [
     {"key": "utah_fb", "league": "college-football", "abbr": "UTAH", "espn_id": "254", "color": [255, 16, 16], "priority": 1, "mode": "takeover", "party_every_min": 8, "enabled": true},
-    {"key": "iu_fb", "league": "college-football", "abbr": "IU", "espn_id": "84", "color": [220, 0, 30], "priority": 0, "mode": "takeover", "party_every_min": 8, "enabled": true, "auto_add": true, "until": "2026-12-20"},
     {"key": "bills", "league": "nfl", "abbr": "BUF", "espn_id": "2", "color": [0, 70, 255], "priority": 2, "mode": "periods", "celebrate": ["TD"], "party_every_min": 12, "enabled": true},
     {"key": "uk_mbb", "league": "mens-college-basketball", "abbr": "UK", "espn_id": "96", "color": [32, 96, 255], "priority": 3, "mode": "breaks", "party_every_min": 8, "enabled": true},
     {"key": "usu_mbb", "league": "mens-college-basketball", "abbr": "USU", "espn_id": "328", "color": [90, 160, 255], "priority": 4, "mode": "breaks", "party_every_min": 8, "enabled": true},
