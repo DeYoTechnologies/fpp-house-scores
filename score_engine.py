@@ -44,6 +44,9 @@ LEAGUES = {
 # espn_id may be left out: the team is then looked up by league + abbr when the service starts.
 DEFAULT_TEAMS = [
     {"key": "utah_fb",  "league": "college-football",        "abbr": "UTAH", "espn_id": "254",   "color": [255, 16, 16],  "priority": 1, "mode": "takeover", "party_every_min": 8,  "enabled": True},
+    # takeover test before Utah's Dec 30 game: ASU vs Washington, Tue Dec 22 8:30 PM ET. Added to saved settings
+    # automatically; skipped after "until" and removed from settings once a plugin update drops it
+    {"key": "asu_fb",   "league": "college-football",        "abbr": "ASU",  "espn_id": "9",     "color": [180, 0, 60],   "priority": 0, "mode": "takeover", "party_every_min": 8,  "enabled": True, "auto_add": True, "until": "2026-12-22"},
     {"key": "bills",    "league": "nfl",                     "abbr": "BUF",  "espn_id": "2",     "color": [0, 70, 255],   "priority": 2, "mode": "periods",  "celebrate": ["TD"], "party_every_min": 12, "enabled": True},
     {"key": "uk_mbb",   "league": "mens-college-basketball", "abbr": "UK",   "espn_id": "96",    "color": [32, 96, 255],  "priority": 3, "mode": "breaks",   "party_every_min": 8,  "enabled": True},
     {"key": "usu_mbb",  "league": "mens-college-basketball", "abbr": "USU",  "espn_id": "328",   "color": [90, 160, 255], "priority": 4, "mode": "breaks",   "party_every_min": 8,  "enabled": True},

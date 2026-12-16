@@ -9,7 +9,7 @@ insert, so the Director hands it one action at a time and watches /api/fppd/stat
 Actions
   break        "Sports - break" (or its twin "break_b"): 15 s pause; house dark, window shows the scoreboard
                (or a window-only flash when an event has no whole-house celebration yet).
-  celebration  "Sports - <team>_<event>" (e.g. Sports - iu_fb_td) - it has its own window, overlay off
+  celebration  "Sports - <team>_<event>" (e.g. Sports - utah_fb_td) - it has its own window, overlay off
                (a win party's first 8 s: the plugin draws the FINAL score on the window).
   gameday      "Sports - <team>_gameday" / "_gameday_b": the takeover loop item (house only; the plugin keeps the
                live score on the window the whole time).

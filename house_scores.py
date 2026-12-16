@@ -136,21 +136,21 @@ def run_test():
 
 
 def run_test_takeover():
-    """Status-page 'Takeover test': a fake Indiana game takes over the house after the current song - two game-day
+    """Status-page 'Takeover test': a fake Arizona State game takes over the house after the current song - two game-day
     loop items, a touchdown (window flash + TD celebration), one more loop item, the final -> win party, then the
     show carries on. About 4 minutes."""
     log(f"TAKEOVER TEST: starting (user id {os.getuid()})")
     cfg = load_cfg()
-    team = se.make_team({"key": "iu_fb", "league": "college-football", "abbr": "IU", "espn_id": "84",
-                         "color": [220, 0, 30], "priority": 0, "mode": "takeover"})   # test only, not a tracked team
+    team = se.make_team({"key": "asu_fb", "league": "college-football", "abbr": "ASU", "espn_id": "9",
+                         "color": [180, 0, 60], "priority": 0, "mode": "takeover"})   # the Dec 22 test team
     out = FppOutput(cfg, log=log)
     out.setup()
     d = Director(out, cfg, log)
     d.test_mode = True
     if not d.gameday_name(team):
-        log("TAKEOVER TEST: 'Sports - iu_fb_gameday' playlist missing - is 'Sports - Indiana Gameday_v1.fseq' on FPP?")
+        log("TAKEOVER TEST: 'Sports - asu_fb_gameday' playlist missing - is 'Sports - ASU Gameday_v1.fseq' on FPP?")
         return
-    d.handle(team, se.Game(_fake_event("IU", "84", 20, 21, detail="5:12 - 4th"), team), [])
+    d.handle(team, se.Game(_fake_event("ASU", "9", 20, 21, detail="5:12 - 4th"), team), [])
     loops = lambda n: (lambda: d.current and d.current["kind"] == "gameday" and d.current.get("n", 0) >= n)
     seen = {"n": 0, "last": None}
     def count():                                   # number of game-day items started so far
@@ -160,11 +160,11 @@ def run_test_takeover():
         return seen["n"]
     _run_director(d, out, lambda: count() >= 3)
     log("TAKEOVER TEST: touchdown!")
-    g = se.Game(_fake_event("IU", "84", 27, 21, detail="3:40 - 4th"), team)
+    g = se.Game(_fake_event("ASU", "9", 27, 21, detail="3:40 - 4th"), team)
     d.handle(team, g, [("TD", {})])
     _run_director(d, out, lambda: count() >= 5)
     log("TAKEOVER TEST: final - win party next")
-    d.handle(team, se.Game(_fake_event("IU", "84", 27, 21, state="post", detail="Final"), team), [("WIN", {})])
+    d.handle(team, se.Game(_fake_event("ASU", "9", 27, 21, state="post", detail="Final"), team), [("WIN", {})])
     _run_director(d, out, lambda: d.current and d.current["event"] == "WIN")
     d.parties.clear()                              # one party is enough for a test
     _run_director(d, out, lambda: not (d.queue or d.pending or d.current))
