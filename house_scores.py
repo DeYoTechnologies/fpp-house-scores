@@ -58,7 +58,7 @@ def write_status(games, any_live, cfg):
 
 
 def main():
-    lock = open("/tmp/house-scores.lock", "w")
+    lock = open("/tmp/house-scores.lock", "a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)      # one copy only
     except OSError:
@@ -79,6 +79,7 @@ def main():
 
 def run_test():
     """Status-page 'Test' button: fake Utah game on the window, a touchdown celebration, then give the window back."""
+    log(f"TEST: starting (user id {os.getuid()})")
     cfg = load_cfg()
     team = se.make_team(se.DEFAULT_TEAMS[0])
     def ev(us, them, detail):
@@ -100,7 +101,11 @@ def run_test():
 
 
 if __name__ == "__main__" and "--test" in sys.argv:
-    run_test()
+    try:
+        run_test()
+    except Exception as e:
+        import traceback
+        log("TEST FAILED: " + "".join(traceback.format_exception(e)).replace("\n", " | "))
     sys.exit(0)
 
 if __name__ == "__main__":

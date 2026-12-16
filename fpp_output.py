@@ -86,7 +86,7 @@ class FppOutput:
                 if (w, h) != (len(px[0]), len(px)):
                     self.log(f"overlay buffer is {w}x{h}, frame is {len(px[0])}x{len(px)}")
             except Exception as e:
-                self.log(f"shared overlay buffer not available ({e}) - using per-pixel fallback")
+                self.log(f"shared overlay buffer not available ({e!r}, running as uid {os.getuid()}) - using per-pixel fallback")
                 self.shm = False
         if self.shm:
             if not self.overlay_on:
