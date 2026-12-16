@@ -82,6 +82,7 @@ def main():
     teams = se.teams_from_config(cfg, log)
     log("watching: " + ", ".join(f"{t['key']} ({t['league']}, {t['window']})" for t in teams))
     out = FppOutput(cfg, log=log)
+    out.setup()                     # find / add the overlay model that covers the whole window
     se.run_live(out, record_dir=RECORDS, teams=teams, log=log,
                 status_cb=lambda games, live: write_status(games, live, load_cfg()))
 

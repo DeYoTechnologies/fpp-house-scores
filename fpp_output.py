@@ -58,6 +58,7 @@ class FppOutput:
         self.node_of = None                   # (y, x) -> node number (1-based) when drawing on the full model
         self.local = self.base.startswith(("http://127.0.0.1", "http://localhost"))
         self._setup_done = False
+        self.need_restart = False
 
     # ---------------------------------------------------------------- http
     def _req(self, method, path, body=None, ctype="application/json", timeout=8):
@@ -125,8 +126,9 @@ class FppOutput:
             self._req("PUT", "/api/settings/restartFlag", b"1", "text/plain")
         except Exception:
             pass
+        self.need_restart = True
         self.log(f"added overlay model {FULL_MODEL} ({nodes} nodes from channel {wm['StartChannel']}) - "
-                 f"restart FPPD once so the score covers the whole window")
+                 f"FPPD will be restarted the next time nothing is playing (or restart it yourself)")
 
     def to_raw(self, px):
         if not self.node_of:
@@ -226,6 +228,17 @@ class FppOutput:
             self.show_score(game)
 
     def idle(self):
+        if self.need_restart:          # load the whole-window overlay model, but never in the middle of the show
+            try:
+                st = self._req("GET", "/api/fppd/status")
+                if isinstance(st, dict) and st.get("status_name") == "idle":
+                    self.log("restarting FPPD (nothing playing) to load the whole-window overlay model")
+                    self._req("GET", "/api/system/fppd/restart")
+                    self.need_restart, self._setup_done, self.shm, self.bulk_ok = False, False, None, None
+                    time.sleep(20)
+                    self.setup()
+            except Exception as e:
+                self.log(f"FPPD restart check: {e!r}")
         self.playlists()               # keeps the celebration playlists in place even between games
         hold = 60 * float(self.cfg.get("final_hold_min", 30))
         if self.overlay_on and time.time() - self.last_score_t > hold:
