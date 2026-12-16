@@ -12,13 +12,13 @@
     "utah_fb_td": "Sports - Utah TD_v1.fseq"
   },
   "teams": [
-    {"key": "utah_fb", "league": "college-football", "abbr": "UTAH", "espn_id": "254", "color": [255, 16, 16], "priority": 1, "window": "live", "enabled": true},
-    {"key": "bills", "league": "nfl", "abbr": "BUF", "espn_id": "2", "color": [0, 70, 255], "priority": 2, "window": "live", "enabled": true},
-    {"key": "uk_mbb", "league": "mens-college-basketball", "abbr": "UK", "espn_id": "96", "color": [32, 96, 255], "priority": 3, "window": "live", "enabled": true},
-    {"key": "usu_mbb", "league": "mens-college-basketball", "abbr": "USU", "espn_id": "328", "color": [90, 160, 255], "priority": 4, "window": "live", "enabled": true},
-    {"key": "clt_fc", "league": "mls", "abbr": "CLT", "espn_id": "21300", "color": [0, 140, 255], "priority": 5, "window": "live", "enabled": true},
-    {"key": "jazz", "league": "nba", "abbr": "UTAH", "espn_id": "26", "color": [140, 0, 255], "priority": 6, "window": "final", "enabled": true},
-    {"key": "warriors", "league": "nba", "abbr": "GS", "espn_id": "9", "color": [255, 185, 0], "priority": 7, "window": "final", "enabled": true},
-    {"key": "hornets", "league": "nba", "abbr": "CHA", "espn_id": "30", "color": [0, 200, 200], "priority": 8, "window": "final", "enabled": true}
+    {"key": "utah_fb", "league": "college-football", "abbr": "UTAH", "espn_id": "254", "color": [255, 16, 16], "priority": 1, "mode": "takeover", "party_every_min": 8, "enabled": true},
+    {"key": "bills", "league": "nfl", "abbr": "BUF", "espn_id": "2", "color": [0, 70, 255], "priority": 2, "mode": "periods", "celebrate": ["TD"], "party_every_min": 12, "enabled": true},
+    {"key": "uk_mbb", "league": "mens-college-basketball", "abbr": "UK", "espn_id": "96", "color": [32, 96, 255], "priority": 3, "mode": "breaks", "party_every_min": 8, "enabled": true},
+    {"key": "usu_mbb", "league": "mens-college-basketball", "abbr": "USU", "espn_id": "328", "color": [90, 160, 255], "priority": 4, "mode": "breaks", "party_every_min": 8, "enabled": true},
+    {"key": "clt_fc", "league": "mls", "abbr": "CLT", "espn_id": "21300", "color": [0, 140, 255], "priority": 5, "mode": "periods", "celebrate": ["GOAL"], "party_every_min": 12, "enabled": true},
+    {"key": "jazz", "league": "nba", "abbr": "UTAH", "espn_id": "26", "color": [140, 0, 255], "priority": 6, "mode": "periods", "party_every_min": 12, "enabled": true},
+    {"key": "warriors", "league": "nba", "abbr": "GS", "espn_id": "9", "color": [255, 185, 0], "priority": 7, "mode": "periods", "party_every_min": 12, "enabled": true},
+    {"key": "hornets", "league": "nba", "abbr": "CHA", "espn_id": "30", "color": [0, 200, 200], "priority": 8, "mode": "periods", "party_every_min": 12, "enabled": true}
   ]
 }

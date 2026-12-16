@@ -42,10 +42,13 @@ foreach (array("/home/fpp/media/logs/house-scores.log") as $lf) {
 }
 ?></pre>
 <h4>Teams</h4>
-<ul><?php $cj = json_decode($cfg, true); foreach (($cj['teams'] ?? array()) as $t) { if (is_array($t)) echo "<li>" . htmlspecialchars($t['key'] . " - " . $t['league'] . " - window: " . ($t['window'] ?? 'live') . (empty($t['enabled']) ? " (off)" : "")) . "</li>"; } ?></ul>
+<ul><?php $cj = json_decode($cfg, true); foreach (($cj['teams'] ?? array()) as $t) { if (is_array($t)) echo "<li>" . htmlspecialchars($t['key'] . " - " . $t['league'] . " - mode: " . ($t['mode'] ?? (($t['window'] ?? 'live') == 'final' ? 'periods' : 'breaks')) . (empty($t['enabled']) ? " (off)" : "")) . "</li>"; } ?></ul>
 <p>To add a team: copy one team block in the settings below, change key, league (college-football, nfl,
 mens-college-basketball, womens-college-basketball, nba, mls) and abbr (ESPN's short name, e.g. BUF); you can leave
-out espn_id and it is looked up. window "live" = score on the window during the game, "final" = final score only.
+out espn_id and it is looked up. mode: "takeover" = game-day look instead of the show, "breaks" = a 15 s score
+break between every song during the game, "periods" = a score break after each quarter/half. "celebrate": e.g.
+["TD"]. "party_every_min": after a win the win celebration repeats this often until the show ends. Nothing ever
+plays on top of a song - it all goes between songs.
 Set "enabled": false to pause a team.</p>
 <h4>Settings</h4>
 <form method="post">

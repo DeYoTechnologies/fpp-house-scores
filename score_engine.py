@@ -36,19 +36,21 @@ LEAGUES = {
 
 # ------------------------------------------------------------------------------------------- teams
 # The real list lives in the plugin settings ("teams" in house-scores.json); these are the defaults.
-# window: "live" = score on the window the whole game + in-game celebrations;
-#         "final" = no in-game window, only the final score (and a win celebration) when the game ends.
+# mode: "takeover" = game-day look instead of the show (Utah football); "breaks" = a score break between every
+#       show item while the game is on (UK, USU); "periods" = a score break after each quarter/half (NBA, Bills).
+#       Everything plays between songs, never on top of one. celebrate: extra events that get a celebration
+#       (e.g. ["TD"]). party_every_min: after a win, the win celebration repeats this often for the rest of the night.
 # priority: lower wins the window when two live games overlap. color: [r,g,b] for the LEDs.
 # espn_id may be left out: the team is then looked up by league + abbr when the service starts.
 DEFAULT_TEAMS = [
-    {"key": "utah_fb",  "league": "college-football",        "abbr": "UTAH", "espn_id": "254",   "color": [255, 16, 16],  "priority": 1, "window": "live",  "enabled": True},
-    {"key": "bills",    "league": "nfl",                     "abbr": "BUF",  "espn_id": "2",     "color": [0, 70, 255],   "priority": 2, "window": "live",  "enabled": True},
-    {"key": "uk_mbb",   "league": "mens-college-basketball", "abbr": "UK",   "espn_id": "96",    "color": [32, 96, 255],  "priority": 3, "window": "live",  "enabled": True},
-    {"key": "usu_mbb",  "league": "mens-college-basketball", "abbr": "USU",  "espn_id": "328",   "color": [90, 160, 255], "priority": 4, "window": "live",  "enabled": True},
-    {"key": "clt_fc",   "league": "mls",                     "abbr": "CLT",  "espn_id": "21300", "color": [0, 140, 255],  "priority": 5, "window": "live",  "enabled": True},
-    {"key": "jazz",     "league": "nba",                     "abbr": "UTAH", "espn_id": "26",    "color": [140, 0, 255],  "priority": 6, "window": "final", "enabled": True},
-    {"key": "warriors", "league": "nba",                     "abbr": "GS",   "espn_id": "9",     "color": [255, 185, 0],  "priority": 7, "window": "final", "enabled": True},
-    {"key": "hornets",  "league": "nba",                     "abbr": "CHA",  "espn_id": "30",    "color": [0, 200, 200],  "priority": 8, "window": "final", "enabled": True},
+    {"key": "utah_fb",  "league": "college-football",        "abbr": "UTAH", "espn_id": "254",   "color": [255, 16, 16],  "priority": 1, "mode": "takeover", "party_every_min": 8,  "enabled": True},
+    {"key": "bills",    "league": "nfl",                     "abbr": "BUF",  "espn_id": "2",     "color": [0, 70, 255],   "priority": 2, "mode": "periods",  "celebrate": ["TD"], "party_every_min": 12, "enabled": True},
+    {"key": "uk_mbb",   "league": "mens-college-basketball", "abbr": "UK",   "espn_id": "96",    "color": [32, 96, 255],  "priority": 3, "mode": "breaks",   "party_every_min": 8,  "enabled": True},
+    {"key": "usu_mbb",  "league": "mens-college-basketball", "abbr": "USU",  "espn_id": "328",   "color": [90, 160, 255], "priority": 4, "mode": "breaks",   "party_every_min": 8,  "enabled": True},
+    {"key": "clt_fc",   "league": "mls",                     "abbr": "CLT",  "espn_id": "21300", "color": [0, 140, 255],  "priority": 5, "mode": "periods",  "celebrate": ["GOAL"], "party_every_min": 12, "enabled": True},
+    {"key": "jazz",     "league": "nba",                     "abbr": "UTAH", "espn_id": "26",    "color": [140, 0, 255],  "priority": 6, "mode": "periods",  "party_every_min": 12, "enabled": True},
+    {"key": "warriors", "league": "nba",                     "abbr": "GS",   "espn_id": "9",     "color": [255, 185, 0],  "priority": 7, "mode": "periods",  "party_every_min": 12, "enabled": True},
+    {"key": "hornets",  "league": "nba",                     "abbr": "CHA",  "espn_id": "30",    "color": [0, 200, 200],  "priority": 8, "mode": "periods",  "party_every_min": 12, "enabled": True},
 ]
 
 
@@ -63,6 +65,11 @@ def make_team(d):
     t["color"] = tuple(t.get("color", (255, 255, 255)))
     t.setdefault("priority", 50)
     t.setdefault("window", "live")
+    if "mode" not in t:                     # settings written before modes existed
+        dflt = {d["key"]: d for d in DEFAULT_TEAMS}.get(t["key"], {})
+        t["mode"] = dflt.get("mode") or ("periods" if t["window"] == "final" else "breaks")
+        t.setdefault("celebrate", dflt.get("celebrate", []))
+        t.setdefault("party_every_min", dflt.get("party_every_min", 10))
     t.setdefault("groups", "")
     return t
 
@@ -312,8 +319,9 @@ class FppOutput:
 
 # ------------------------------------------------------------------------------------------- loop
 class Show:
-    def __init__(self, output, teams=None):
+    def __init__(self, output, teams=None, director=None):
         teams = teams or TEAMS
+        self.director = director
         self.out = output
         self.teams = teams
         self.detectors = {t["key"]: Detector(t) for t in teams}
@@ -326,6 +334,11 @@ class Show:
         events = self.detectors[team["key"]].update(game)
         if team["kind"] == "basketball" and game.margin > team.get("blowout", 20):
             events = [e for e in events if e[0] != "RUN"]
+        if self.director:                             # everything goes between songs (see director.py)
+            for name, info in events:
+                print(f"  [{team['key']}] {name} {info or ''}")
+            self.director.handle(team, game, events)
+            return events
         if team.get("window") == "final":             # quiet during the game; only the result counts
             events = [e for e in events if e[0] in ("WIN", "LOSS", "DRAW")]
             acts = actions_for(team, events)
@@ -422,8 +435,8 @@ def todays_games(now=None, teams=None):
     return found
 
 
-def run_live(output, record_dir=None, teams=None, status_cb=None, log=print):
-    show = Show(output, teams or TEAMS)
+def run_live(output, record_dir=None, teams=None, status_cb=None, log=print, director=None):
+    show = Show(output, teams or TEAMS, director)
     while True:
         try:
             games = todays_games(teams=teams)

@@ -14,6 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import score_engine as se
 from fpp_output import FppOutput
+from director import Director
+import threading
 
 MEDIA = os.environ.get("FPP_MEDIA", "/home/fpp/media")
 CFG = os.path.join(MEDIA, "config", "house-scores.json")
@@ -83,12 +85,15 @@ def main():
     log("watching: " + ", ".join(f"{t['key']} ({t['league']}, {t['window']})" for t in teams))
     out = FppOutput(cfg, log=log)
     out.setup()                     # find / add the overlay model that covers the whole window
-    se.run_live(out, record_dir=RECORDS, teams=teams, log=log,
+    director = Director(out, cfg, log)
+    threading.Thread(target=director.run, daemon=True).start()
+    se.run_live(out, record_dir=RECORDS, teams=teams, log=log, director=director,
                 status_cb=lambda games, live: write_status(games, live, load_cfg()))
 
 
 def run_test():
-    """Status-page 'Test' button: fake Utah game on the window, a touchdown celebration, then give the window back."""
+    """Status-page 'Test' button: after the current song, a fake Utah score break, then the touchdown celebration,
+    then the show carries on. (If the show isn't running, it plays right away.)"""
     log(f"TEST: starting (user id {os.getuid()})")
     cfg = load_cfg()
     team = se.make_team(se.DEFAULT_TEAMS[0])
@@ -99,15 +104,20 @@ def run_test():
                     {"id": "254", "homeAway": "home", "score": str(us), "team": {"id": "254", "abbreviation": "UTAH"}},
                     {"id": "999", "homeAway": "away", "score": str(them), "team": {"id": "999", "abbreviation": "TEST", "color": "ffc800"}}]}]}
     out = FppOutput(cfg, log=log)
-    log("TEST: score on the window")
-    out.show_score(se.Game(ev(20, 21, "2:00 - 4th"), team))
-    time.sleep(15)
+    out.setup()
+    d = Director(out, cfg, log)
     g = se.Game(ev(27, 21, "1:42 - 4th"), team)
-    log("TEST: touchdown")
-    out.celebrate(g, "utah_fb_td", "TD")
-    time.sleep(15)
-    out.set_state(0)
-    log("TEST: done, window back to the show")
+    d.queue.append({"kind": "break", "name": d.prefix + "break", "team": team, "game": g, "event": "SCORE"})
+    d.add_moment(team, g, "TD")
+    t0 = time.time()
+    while time.time() - t0 < 600 and (d.queue or d.pending):
+        st = out._req("GET", "/api/fppd/status")
+        if isinstance(st, dict) and st.get("status_name") != "playing" and d.pending is None and d.queue:
+            log("TEST: show isn't playing - starting the test playlist now")
+        d.tick_test = True
+        d.tick()
+        time.sleep(0.5)
+    log("TEST: done")
 
 
 if __name__ == "__main__" and "--test" in sys.argv:

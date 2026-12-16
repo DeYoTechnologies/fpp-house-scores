@@ -246,6 +246,24 @@ class FppOutput:
             self.set_state(DISABLED)
 
     # ---------------------------------------------------------------- helpers
+    def ensure_break_playlist(self, seconds):
+        """'Sports - break': one pause item - the house goes dark and the window shows the scoreboard."""
+        name = self.prefix + "break"
+        try:
+            cur = self._req("GET", "/api/playlist/" + urllib.parse.quote(name))
+            items = cur.get("mainPlaylist", []) if isinstance(cur, dict) else []
+            if items and items[0].get("type") == "pause" and float(items[0].get("duration", 0)) == seconds:
+                return
+        except urllib.error.HTTPError:
+            pass
+        body = {"name": name, "version": 3, "repeat": 0, "loopCount": 0, "empty": False,
+                "desc": "House Scores score break", "leadIn": [], "leadOut": [],
+                "mainPlaylist": [{"type": "pause", "enabled": 1, "playOnce": 0, "duration": seconds}],
+                "playlistInfo": {"total_duration": seconds, "total_items": 1}}
+        self._req("POST", "/api/playlist/" + urllib.parse.quote(name), body)
+        self._playlists = (0, set())
+        self.log(f"playlist '{name}' -> {seconds} s pause (score break)")
+
     def playlist_seq(self, name):
         try:
             cur = self._req("GET", "/api/playlist/" + urllib.parse.quote(name))
