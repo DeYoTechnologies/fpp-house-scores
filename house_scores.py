@@ -21,8 +21,17 @@ STATUS = os.path.join(MEDIA, "config", "house-scores-status.json")
 RECORDS = os.path.join(MEDIA, "logs", "house-scores-games")
 
 
+LOGFILE = os.path.join(MEDIA, "logs", "house-scores.log")
+
+
 def log(msg):
-    print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}", flush=True)
+    line = f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}"
+    print(line, flush=True)
+    try:                                   # write the log ourselves (no shell redirect to go wrong)
+        with open(LOGFILE, "a") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
 
 
 def load_cfg():

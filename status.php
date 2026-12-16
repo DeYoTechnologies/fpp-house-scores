@@ -4,7 +4,10 @@ $stFile = "/home/fpp/media/config/house-scores-status.json";
 $msg = "";
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['test'])) {
     // sudo: fppd's shared overlay buffer is root-owned; the log is also written by the root service
-    exec("sudo -n /usr/bin/python3 " . escapeshellarg(dirname(__FILE__) . "/house_scores.py") . " --test >> /tmp/house-scores-test.log 2>&1 &");
+    // run outside the web server (its own systemd unit, as root) - the test writes the shared log itself
+    $py = escapeshellarg(dirname(__FILE__) . "/house_scores.py");
+    exec("sudo -n systemd-run --unit=fpp-house-scores-test --collect /usr/bin/python3 $py --test > /dev/null 2>&1", $o, $rc);
+    if ($rc != 0) exec("sudo -n /usr/bin/python3 $py --test > /dev/null 2>&1 &");
     $msg = "Test started: fake Utah score on the window for 15 s, then a touchdown celebration, then the window goes back to the show.";
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cfg'])) {
@@ -31,7 +34,7 @@ $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : nul
 <form method="post"><input type="hidden" name="test" value="1"><input type="submit" class="buttons" value="Test (fake Utah touchdown)"></form>
 <h4>Recent log</h4>
 <pre style="max-height:260px;overflow:auto;font-size:11px"><?php
-foreach (array("/home/fpp/media/logs/house-scores.log", "/tmp/house-scores-test.log") as $lf) {
+foreach (array("/home/fpp/media/logs/house-scores.log") as $lf) {
     if (file_exists($lf)) {
         $lines = file($lf);
         echo htmlspecialchars("== " . basename($lf) . "\n" . implode("", array_slice($lines, -30)));

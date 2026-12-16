@@ -1,39 +1,63 @@
 """FppOutput - puts the score on the window and fires celebrations, through FPP's own REST API.
 
-Window score : PUT /api/overlays/model/<model>/data?autoEnable=Enabled   (raw RGB, 36x38, row-major from top-left)
-               FPP 8.x has no /data: PUT .../mmap, then write the frame straight into fppd's shared overlay buffer
-               /dev/shm/FPP-Model-Overlay-Buffer-<model> (12-byte header: width, height, flags; flags bit 0 = dirty)
-               last resort (not on the FPP box): fill + PUT .../pixel for changed pixels
-Celebration  : if a playlist named "<prefix><sequence>" exists and we're inside house hours ->
-               overlay off, POST /api/command "Insert Playlist Immediate" (pauses the show, plays, resumes),
-               wait for it to finish, overlay back on with the new score.
-               Otherwise a window-only celebration drawn on the overlay (so it works before the xLights
-               celebration sequences exist).
-Release      : after the final-score hold with no live games -> overlay Disabled, show gets the window back.
+Window target : FPP builds the "Window-Matrix" overlay model from xLights, but for a custom model with skipped
+                nodes it sizes the model by the number of grid cells (1368) instead of the highest node (1407), so
+                the last nodes - the top row of Taylor's window - fall outside it. So the plugin adds its own
+                linear overlay model "HouseScores-Window" over the window's full channel range to FPP's
+                model-overlays.json (one FPPD restart needed) and maps each (x, y) to its node with the grid FPP
+                reports for Window-Matrix. Until that model exists it draws on Window-Matrix (top row missed).
+Writing       : PUT /api/overlays/model/<m>/data (newer FPP); FPP 8.x: PUT .../mmap then write fppd's shared buffer
+                /dev/shm/FPP-Model-Overlay-Buffer-<m> (12-byte header w, h, flags; flags bit 0 = dirty);
+                last resort: fill + PUT .../pixel for changed pixels.
+Celebration   : playlist "<prefix><sequence>" (made from cfg celebrations, or one Taylor made) inside house hours ->
+                overlay off, POST /api/command "Insert Playlist Immediate" (pauses the show, plays it, resumes),
+                wait until its sequence is done, score back on. Otherwise a window-only celebration on the overlay.
+Release       : after the final-score hold with no live games -> overlay Disabled, show gets the window back.
 Standard library only.
 """
-import json, mmap, os, struct, time, urllib.request, urllib.error, urllib.parse
+import json, mmap, os, re, struct, time, urllib.request, urllib.error, urllib.parse
 from datetime import datetime
 import scoreboard_art as sa
 
 DISABLED, ENABLED = 0, 1
+FULL_MODEL = "HouseScores-Window"
+MODELS_JSON = "/home/fpp/media/config/model-overlays.json"
+
+
+def parse_json(raw):
+    """FPP's PHP API can put a BOM or warning text before the JSON - find the JSON itself."""
+    txt = raw.decode("utf-8", errors="replace").lstrip("\ufeff").strip()
+    try:
+        return json.loads(txt or "null")
+    except ValueError:
+        m = re.search(r"[\[{]", txt)
+        if m:
+            try:
+                return json.loads(txt[m.start():])
+            except ValueError:
+                pass
+    return txt
 
 
 class FppOutput:
     def __init__(self, cfg, log=print):
         self.cfg = cfg
         self.base = cfg.get("fpp_url", "http://127.0.0.1").rstrip("/")
-        self.model = cfg.get("overlay_model", "Window-Matrix")
+        self.grid_model = cfg.get("overlay_model", "Window-Matrix")
+        self.model = self.grid_model          # the overlay model we draw on
         self.prefix = cfg.get("playlist_prefix", "Sports - ")
         self.log = log
         self.last_score_t = 0
         self.overlay_on = False
-        self.bulk_ok = None            # None = not tried yet
-        self.shm = None                # mmap of fppd's overlay buffer (FPP 8.x path)
-        self.celebrations = cfg.get("celebrations", {})   # key -> fseq name; playlists are created from this
+        self.bulk_ok = None
+        self.shm = None
+        self.celebrations = cfg.get("celebrations", {})
         self._ensured = 0
         self.last_frame = None
         self._playlists = (0, set())
+        self.node_of = None                   # (y, x) -> node number (1-based) when drawing on the full model
+        self.local = self.base.startswith(("http://127.0.0.1", "http://localhost"))
+        self._setup_done = False
 
     # ---------------------------------------------------------------- http
     def _req(self, method, path, body=None, ctype="application/json", timeout=8):
@@ -41,16 +65,78 @@ class FppOutput:
         data = None
         if body is not None:
             data = body if isinstance(body, (bytes, bytearray)) else json.dumps(body).encode()
-        req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": ctype})
+        headers = {"Content-Type": ctype} if data is not None else {}
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            raw = r.read()
-        try:
-            return json.loads(raw or b"null")
-        except ValueError:
-            return raw.decode(errors="replace")
+            return parse_json(r.read())
 
-    def _model_path(self, tail=""):
-        return f"/api/overlays/model/{urllib.parse.quote(self.model)}{tail}"
+    def _model_path(self, tail="", model=None):
+        return f"/api/overlays/model/{urllib.parse.quote(model or self.model)}{tail}"
+
+    # ---------------------------------------------------------------- whole-window model
+    def setup(self):
+        """Pick the overlay model that covers the whole window (see module doc)."""
+        if self._setup_done:
+            return
+        self._setup_done = True
+        try:
+            models = self._req("GET", "/api/overlays/models")
+            by = {m.get("Name"): m for m in models} if isinstance(models, list) else {}
+            wm = by.get(self.grid_model)
+            if not wm or not wm.get("data"):
+                return                         # plain matrix model: draw on it directly
+            grid = [[c.strip() for c in row.split(",")] for row in wm["data"].split(";")]
+            node_of = {(y, x): int(v) for y, row in enumerate(grid) for x, v in enumerate(row) if v}
+            nodes = max(node_of.values())
+            per = int(wm.get("ChannelCountPerNode", 3))
+            if nodes * per <= int(wm.get("ChannelCount", 0)):
+                return                         # FPP's model already covers every node
+            full = by.get(FULL_MODEL)
+            if full and int(full.get("ChannelCount", 0)) >= nodes * per:
+                self.model, self.node_of = FULL_MODEL, node_of
+                self.full_nodes, self.per = nodes, per
+                self.log(f"drawing on {FULL_MODEL} ({nodes} nodes - whole window)")
+                return
+            missing = sorted({y for (y, x), n in node_of.items() if n * per > int(wm.get("ChannelCount", 0))})
+            self.log(f"{self.grid_model} in FPP covers {int(wm['ChannelCount']) // per} of {nodes} nodes "
+                     f"(rows {missing} left out)")
+            if self.local and os.access(os.path.dirname(MODELS_JSON), os.W_OK):
+                self.add_full_model(wm, nodes, per)
+        except Exception as e:
+            self.log(f"overlay setup: {e!r} - drawing on {self.grid_model}")
+
+    def add_full_model(self, wm, nodes, per):
+        try:
+            with open(MODELS_JSON) as f:
+                root = json.load(f)
+        except (OSError, ValueError):
+            root = {"models": []}
+        if any(m.get("Name") == FULL_MODEL for m in root.get("models", [])):
+            self.log(f"{FULL_MODEL} is defined - restart FPPD once to load it")
+            return
+        root.setdefault("models", []).append({
+            "Name": FULL_MODEL, "Type": "Channel", "StartChannel": int(wm["StartChannel"]),
+            "ChannelCount": nodes * per, "ChannelCountPerNode": per, "Orientation": "horizontal",
+            "StartCorner": "TL", "StringCount": 1, "StrandsPerString": 1})
+        with open(MODELS_JSON + ".tmp", "w") as f:
+            json.dump(root, f, indent=4)
+        os.replace(MODELS_JSON + ".tmp", MODELS_JSON)
+        try:
+            self._req("PUT", "/api/settings/restartFlag", b"1", "text/plain")
+        except Exception:
+            pass
+        self.log(f"added overlay model {FULL_MODEL} ({nodes} nodes from channel {wm['StartChannel']}) - "
+                 f"restart FPPD once so the score covers the whole window")
+
+    def to_raw(self, px):
+        if not self.node_of:
+            return bytes(c for row in px for p in row for c in p)
+        buf = bytearray(self.full_nodes * self.per)
+        for (y, x), n in self.node_of.items():
+            if y < len(px) and x < len(px[0]):
+                i = (n - 1) * self.per
+                buf[i:i + 3] = bytes(px[y][x])
+        return bytes(buf)
 
     def set_state(self, state):
         self._req("PUT", self._model_path("/state"), {"State": state})
@@ -60,7 +146,8 @@ class FppOutput:
 
     # ---------------------------------------------------------------- frames
     def push_frame(self, px):
-        raw = bytes(c for row in px for p in row for c in p)
+        self.setup()
+        raw = self.to_raw(px)
         if self.bulk_ok is not False:
             try:
                 self._req("PUT", self._model_path("/data?autoEnable=Enabled"), raw, "application/octet-stream")
@@ -70,23 +157,21 @@ class FppOutput:
                 return
             except urllib.error.HTTPError as e:
                 if self.bulk_ok is None:
-                    # no /data endpoint (FPP 8.x) OR no such model; tell them apart once
                     self._req("GET", self._model_path())          # raises if the model is missing
                     self.log(f"FPP has no bulk overlay endpoint ({e.code}) - using the shared overlay buffer")
                     self.bulk_ok = False
                 else:
                     raise
-        if self.shm is None and self.base.startswith(("http://127.0.0.1", "http://localhost")):
+        if self.shm is None and self.local:
             try:
                 self._req("PUT", self._model_path("/mmap"))
                 f = open(f"/dev/shm/FPP-Model-Overlay-Buffer-{self.model}", "r+b")
                 self.shm = mmap.mmap(f.fileno(), 0)
                 f.close()
                 w, h = struct.unpack_from("<II", self.shm, 0)
-                if (w, h) != (len(px[0]), len(px)):
-                    self.log(f"overlay buffer is {w}x{h}, frame is {len(px[0])}x{len(px)}")
+                self.log(f"writing {self.model} through its shared buffer ({w}x{h})")
             except Exception as e:
-                self.log(f"shared overlay buffer not available ({e!r}, running as uid {os.getuid()}) - using per-pixel fallback")
+                self.log(f"shared overlay buffer not available ({e!r}, uid {os.getuid()}) - using per-pixel fallback")
                 self.shm = False
         if self.shm:
             if not self.overlay_on:
@@ -96,8 +181,7 @@ class FppOutput:
             struct.pack_into("<I", self.shm, 8, flags | 1)        # dirty -> fppd flushes it on its next frame
             self.last_frame = px
             return
-        # fallback: older FPP - send only the pixels that changed since the last frame
-        prev = self.last_frame if self.overlay_on else None
+        prev = self.last_frame if self.overlay_on else None      # last resort: changed pixels only
         if not self.overlay_on:
             self.set_state(ENABLED)
         if prev is None:
@@ -106,7 +190,12 @@ class FppOutput:
         for y, row in enumerate(px):
             for x, c in enumerate(row):
                 if c != prev[y][x]:
-                    self._req("PUT", self._model_path("/pixel"), {"X": x, "Y": y, "RGB": list(c)})
+                    if self.node_of:
+                        n = self.node_of.get((y, x))
+                        if n:
+                            self._req("PUT", self._model_path("/pixel"), {"X": n - 1, "Y": 0, "RGB": list(c)})
+                    else:
+                        self._req("PUT", self._model_path("/pixel"), {"X": x, "Y": y, "RGB": list(c)})
         self.last_frame = px
 
     # ---------------------------------------------------------------- engine interface
@@ -116,17 +205,20 @@ class FppOutput:
 
     def celebrate(self, game, sequence, event):
         name = self.prefix + sequence
-        if self.house_hours_now() and name in self.playlists():
+        in_hours = self.house_hours_now()
+        known = name in self.playlists() or sequence in self.celebrations
+        if in_hours and known:
             self.log(f"celebration playlist '{name}' ({event})")
             self.set_state(DISABLED)                      # let the sequence have the window
             try:
-                self._req("POST", "/api/command", {"command": "Insert Playlist Immediate",
-                                                   "args": [name, "0", "0", "false"]})
-                self.wait_playlist_done(name)
+                r = self._req("POST", "/api/command", {"command": "Insert Playlist Immediate",
+                                                       "args": [name, "0", "0", "false"]})
+                self.log(f"  FPP: {str(r)[:120]}")
+                self.wait_celebration(name)
             finally:
                 self.show_score(game)
         else:
-            why = "outside house hours" if not self.house_hours_now() else f"no playlist '{name}' yet"
+            why = "outside house hours" if not in_hours else f"no playlist '{name}' (have: {sorted(self.playlists())})"
             self.log(f"window-only celebration for {event} ({why})")
             for px, hold in window_celebration(game, event):
                 self.push_frame(px)
@@ -141,24 +233,28 @@ class FppOutput:
             self.set_state(DISABLED)
 
     # ---------------------------------------------------------------- helpers
+    def playlist_seq(self, name):
+        try:
+            cur = self._req("GET", "/api/playlist/" + urllib.parse.quote(name))
+            items = cur.get("mainPlaylist", []) if isinstance(cur, dict) else []
+            return items[0].get("sequenceName") if items else None
+        except urllib.error.HTTPError:
+            return None
+
     def ensure_playlists(self):
-        """Create/refresh 'Sports - <key>' playlists from cfg['celebrations'] = {key: 'Some Seq.fseq'}."""
+        """Create 'Sports - <key>' playlists from cfg['celebrations'] = {key: 'Some Seq.fseq'} when missing/changed."""
         for key, fseq in self.celebrations.items():
             name = self.prefix + key
-            try:
-                cur = self._req("GET", "/api/playlist/" + urllib.parse.quote(name))
-                items = (cur or {}).get("mainPlaylist", []) if isinstance(cur, dict) else []
-                if items and items[0].get("sequenceName") == fseq:
-                    continue
-            except urllib.error.HTTPError:
-                pass
-            body = {"name": name, "version": 3, "repeat": 0, "loopCount": 0, "empty": False, "desc": "House Scores celebration",
-                    "leadIn": [], "leadOut": [],
+            have = self.playlist_seq(name)
+            if have == fseq:
+                continue
+            body = {"name": name, "version": 3, "repeat": 0, "loopCount": 0, "empty": False,
+                    "desc": "House Scores celebration", "leadIn": [], "leadOut": [],
                     "mainPlaylist": [{"type": "sequence", "enabled": 1, "playOnce": 0, "sequenceName": fseq}],
                     "playlistInfo": {"total_duration": 0, "total_items": 1}}
             try:
                 self._req("POST", "/api/playlist/" + urllib.parse.quote(name), body)
-                self.log(f"playlist '{name}' -> {fseq}")
+                self.log(f"playlist '{name}' -> {fseq} (FPP had: {have!r})")
             except Exception as e:
                 self.log(f"could not write playlist '{name}': {e}")
         self._playlists = (0, set())
@@ -171,24 +267,33 @@ class FppOutput:
         if time.time() - t > 300:
             try:
                 got = self._req("GET", "/api/playlists")
-                names = set(got if isinstance(got, list) else [])
+                if isinstance(got, list):
+                    names = set(got)
+                else:
+                    self.log(f"unexpected playlist list from FPP: {str(got)[:150]!r}")
             except Exception as e:
                 self.log(f"could not list playlists: {e}")
             self._playlists = (time.time(), names)
         return names
 
-    def wait_playlist_done(self, name, limit=90):
-        t0 = time.time()
-        time.sleep(1.5)
+    def wait_celebration(self, name, limit=180):
+        """Wait while the celebration's sequence plays (FPP reports the playing sequence, not the inserted playlist)."""
+        fseq = self.celebrations.get(name[len(self.prefix):]) or self.playlist_seq(name) or ""
+        t0, seen = time.time(), False
+        time.sleep(1.0)
         while time.time() - t0 < limit:
             try:
                 st = self._req("GET", "/api/fppd/status")
-                cur = (st.get("current_playlist") or {}).get("playlist", "")
-                if cur != name:
+                cur = st.get("current_sequence", "") if isinstance(st, dict) else ""
+                if cur == fseq:
+                    seen = True
+                elif seen or time.time() - t0 > 8:     # finished, or never started
+                    if not seen:
+                        self.log(f"  celebration sequence {fseq!r} never showed as playing (FPP shows {cur!r})")
                     return
             except Exception:
                 return
-            time.sleep(1)
+            time.sleep(0.5)
 
     def house_hours_now(self):
         a, b = self.cfg.get("house_hours", ["08:00", "00:00"])
