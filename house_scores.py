@@ -50,6 +50,12 @@ def load_cfg():
         user["teams"] = cfg["teams"]
         with open(CFG, "w") as f:
             json.dump(user, f, indent=2)
+    have = {t.get("key") for t in user.get("teams", []) if isinstance(t, dict)}
+    added = [t for t in cfg["teams"] if t.get("auto_add") and t["key"] not in have and user.get("teams")]
+    if added:                                        # new temporary teams from a plugin update (e.g. a test game)
+        user["teams"] = user["teams"] + added
+        with open(CFG, "w") as f:
+            json.dump(user, f, indent=2)
     cel = dict(cfg.get("celebrations", {}))
     cel.update(user.get("celebrations", {}))
     cfg.update(user)
@@ -91,38 +97,77 @@ def main():
                 status_cb=lambda games, live: write_status(games, live, load_cfg()))
 
 
+def _fake_event(abbr, tid, us, them, state="in", detail="1:42 - 4th"):
+    name = {"in": "STATUS_IN_PROGRESS", "post": "STATUS_FINAL"}[state]
+    return {"id": "test", "date": "", "status": {"period": 4, "displayClock": "1:42",
+            "type": {"state": state, "name": name, "shortDetail": detail, "completed": state == "post"}},
+            "competitions": [{"competitors": [
+                {"id": tid, "homeAway": "home", "score": str(us), "team": {"id": tid, "abbreviation": abbr}},
+                {"id": "999", "homeAway": "away", "score": str(them), "team": {"id": "999", "abbreviation": "TEST", "color": "ffc800"}}]}]}
+
+
+def _run_director(d, out, until, limit=600):
+    t0 = time.time()
+    while time.time() - t0 < limit and not until():
+        d.tick()
+        time.sleep(0.5)
+
+
 def run_test():
     """Status-page 'Test' button: after the current song, a fake Utah score break, then the touchdown celebration,
     then the show carries on. (If the show isn't running, it plays right away.)"""
     log(f"TEST: starting (user id {os.getuid()})")
     cfg = load_cfg()
-    team = se.make_team(se.DEFAULT_TEAMS[0])
-    def ev(us, them, detail):
-        return {"id": "test", "date": "", "status": {"period": 4, "displayClock": "2:00",
-                "type": {"state": "in", "name": "STATUS_IN_PROGRESS", "shortDetail": detail}},
-                "competitions": [{"competitors": [
-                    {"id": "254", "homeAway": "home", "score": str(us), "team": {"id": "254", "abbreviation": "UTAH"}},
-                    {"id": "999", "homeAway": "away", "score": str(them), "team": {"id": "999", "abbreviation": "TEST", "color": "ffc800"}}]}]}
+    team = se.make_team([t for t in se.DEFAULT_TEAMS if t["key"] == "utah_fb"][0])
     out = FppOutput(cfg, log=log)
     out.setup()
     d = Director(out, cfg, log)
-    g = se.Game(ev(27, 21, "1:42 - 4th"), team)
+    d.test_mode = True
+    g = se.Game(_fake_event("UTAH", "254", 27, 21), team)
     d.queue.append({"kind": "break", "name": d.prefix + "break", "team": team, "game": g, "event": "SCORE"})
     d.add_moment(team, g, "TD")
-    t0 = time.time()
-    while time.time() - t0 < 600 and (d.queue or d.pending):
-        st = out._req("GET", "/api/fppd/status")
-        if isinstance(st, dict) and st.get("status_name") != "playing" and d.pending is None and d.queue:
-            log("TEST: show isn't playing - starting the test playlist now")
-        d.tick_test = True
-        d.tick()
-        time.sleep(0.5)
+    _run_director(d, out, lambda: not (d.queue or d.pending or d.current))
     log("TEST: done")
 
 
-if __name__ == "__main__" and "--test" in sys.argv:
+def run_test_takeover():
+    """Status-page 'Takeover test': a fake Indiana game takes over the house after the current song - two game-day
+    loop items, a touchdown (window flash + TD celebration), one more loop item, the final -> win party, then the
+    show carries on. About 4 minutes."""
+    log(f"TAKEOVER TEST: starting (user id {os.getuid()})")
+    cfg = load_cfg()
+    team = se.make_team([t for t in se.DEFAULT_TEAMS if t["key"] == "iu_fb"][0])
+    out = FppOutput(cfg, log=log)
+    out.setup()
+    d = Director(out, cfg, log)
+    d.test_mode = True
+    if not d.gameday_name(team):
+        log("TAKEOVER TEST: 'Sports - iu_fb_gameday' playlist missing - is 'Sports - Indiana Gameday_v1.fseq' on FPP?")
+        return
+    d.handle(team, se.Game(_fake_event("IU", "84", 20, 21, detail="5:12 - 4th"), team), [])
+    loops = lambda n: (lambda: d.current and d.current["kind"] == "gameday" and d.current.get("n", 0) >= n)
+    seen = {"n": 0, "last": None}
+    def count():                                   # number of game-day items started so far
+        c = d.current
+        if c and c["kind"] == "gameday" and c is not seen["last"]:
+            seen["last"] = c; seen["n"] += 1
+        return seen["n"]
+    _run_director(d, out, lambda: count() >= 3)
+    log("TAKEOVER TEST: touchdown!")
+    g = se.Game(_fake_event("IU", "84", 27, 21, detail="3:40 - 4th"), team)
+    d.handle(team, g, [("TD", {})])
+    _run_director(d, out, lambda: count() >= 5)
+    log("TAKEOVER TEST: final - win party next")
+    d.handle(team, se.Game(_fake_event("IU", "84", 27, 21, state="post", detail="Final"), team), [("WIN", {})])
+    _run_director(d, out, lambda: d.current and d.current["event"] == "WIN")
+    d.parties.clear()                              # one party is enough for a test
+    _run_director(d, out, lambda: not (d.queue or d.pending or d.current))
+    log("TAKEOVER TEST: done - back to the show")
+
+
+if __name__ == "__main__" and ("--test" in sys.argv or "--test-takeover" in sys.argv):
     try:
-        run_test()
+        run_test_takeover() if "--test-takeover" in sys.argv else run_test()
     except Exception as e:
         import traceback
         log("TEST FAILED: " + "".join(traceback.format_exception(e)).replace("\n", " | "))

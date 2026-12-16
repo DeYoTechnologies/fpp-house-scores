@@ -246,48 +246,51 @@ class FppOutput:
             self.set_state(DISABLED)
 
     # ---------------------------------------------------------------- helpers
-    def ensure_break_playlist(self, seconds):
-        """'Sports - break': one pause item - the house goes dark and the window shows the scoreboard."""
-        name = self.prefix + "break"
+    # Every sports playlist holds its one item in the LEAD-OUT section (empty main playlist). FPP treats a
+    # lead-out's last item as "stopping", so when we insert the next sports playlist while one of ours plays,
+    # FPP swaps it in flat (no nesting) - that's how the game-day loop chains item after item - and when nothing
+    # is inserted FPP goes back to the show's next item.
+    def _ensure_playlist(self, name, entry, desc):
         try:
             cur = self._req("GET", "/api/playlist/" + urllib.parse.quote(name))
-            items = cur.get("mainPlaylist", []) if isinstance(cur, dict) else []
-            if items and items[0].get("type") == "pause" and float(items[0].get("duration", 0)) == seconds:
-                return
+            if isinstance(cur, dict) and not cur.get("mainPlaylist") and cur.get("leadOut"):
+                have = cur["leadOut"][0]
+                if all(str(have.get(k)) == str(v) for k, v in entry.items() if k in ("type", "duration", "sequenceName")):
+                    return False
         except urllib.error.HTTPError:
             pass
-        body = {"name": name, "version": 3, "repeat": 0, "loopCount": 0, "empty": False,
-                "desc": "House Scores score break", "leadIn": [], "leadOut": [],
-                "mainPlaylist": [{"type": "pause", "enabled": 1, "playOnce": 0, "duration": seconds}],
-                "playlistInfo": {"total_duration": seconds, "total_items": 1}}
+        body = {"name": name, "version": 3, "repeat": 0, "loopCount": 0, "empty": False, "desc": desc,
+                "leadIn": [], "mainPlaylist": [], "leadOut": [dict(entry, enabled=1, playOnce=0)],
+                "playlistInfo": {"total_duration": entry.get("duration", 0), "total_items": 1}}
         self._req("POST", "/api/playlist/" + urllib.parse.quote(name), body)
         self._playlists = (0, set())
-        self.log(f"playlist '{name}' -> {seconds} s pause (score break)")
+        self.log(f"playlist '{name}' -> {entry.get('sequenceName') or str(entry.get('duration')) + ' s pause'}")
+        return True
+
+    def ensure_break_playlist(self, seconds):
+        """'Sports - break' (+ '_b' twin so two breaks in a row are told apart): one pause item - house dark,
+        the window shows the scoreboard."""
+        for n in ("break", "break_b"):
+            self._ensure_playlist(self.prefix + n, {"type": "pause", "duration": seconds}, "House Scores score break")
 
     def playlist_seq(self, name):
         try:
             cur = self._req("GET", "/api/playlist/" + urllib.parse.quote(name))
-            items = cur.get("mainPlaylist", []) if isinstance(cur, dict) else []
+            items = (cur.get("leadOut") or []) if isinstance(cur, dict) and not cur.get("mainPlaylist") else []
             return items[0].get("sequenceName") if items else None
         except urllib.error.HTTPError:
             return None
 
     def ensure_playlists(self):
-        """Create 'Sports - <key>' playlists from cfg['celebrations'] = {key: 'Some Seq.fseq'} when missing/changed."""
+        """'Sports - <key>' playlists from cfg['celebrations'] = {key: 'Some Seq.fseq'}; game-day loops
+        (<team>_gameday) also get a '_b' twin so back-to-back loop items have different names."""
         for key, fseq in self.celebrations.items():
-            name = self.prefix + key
-            have = self.playlist_seq(name)
-            if have == fseq:
-                continue
-            body = {"name": name, "version": 3, "repeat": 0, "loopCount": 0, "empty": False,
-                    "desc": "House Scores celebration", "leadIn": [], "leadOut": [],
-                    "mainPlaylist": [{"type": "sequence", "enabled": 1, "playOnce": 0, "sequenceName": fseq}],
-                    "playlistInfo": {"total_duration": 0, "total_items": 1}}
-            try:
-                self._req("POST", "/api/playlist/" + urllib.parse.quote(name), body)
-                self.log(f"playlist '{name}' -> {fseq} (FPP had: {have!r})")
-            except Exception as e:
-                self.log(f"could not write playlist '{name}': {e}")
+            for k in ([key, key + "_b"] if key.endswith("_gameday") else [key]):
+                try:
+                    self._ensure_playlist(self.prefix + k, {"type": "sequence", "sequenceName": fseq},
+                                          "House Scores celebration")
+                except Exception as e:
+                    self.log(f"could not write playlist '{self.prefix + k}': {e}")
         self._playlists = (0, set())
 
     def playlists(self):

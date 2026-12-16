@@ -3,11 +3,12 @@ $cfgFile = "/home/fpp/media/config/house-scores.json";
 $stFile = "/home/fpp/media/config/house-scores-status.json";
 $msg = "";
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['test'])) {
+    $flag = ($_POST['test'] === 'takeover') ? '--test-takeover' : '--test';
     // sudo: fppd's shared overlay buffer is root-owned; the log is also written by the root service
     // run outside the web server (its own systemd unit, as root) - the test writes the shared log itself
     $py = escapeshellarg(dirname(__FILE__) . "/house_scores.py");
-    exec("sudo -n systemd-run --unit=fpp-house-scores-test --collect /usr/bin/python3 $py --test > /dev/null 2>&1", $o, $rc);
-    if ($rc != 0) exec("sudo -n /usr/bin/python3 $py --test > /dev/null 2>&1 &");
+    exec("sudo -n systemd-run --unit=fpp-house-scores-test --collect /usr/bin/python3 $py $flag > /dev/null 2>&1", $o, $rc);
+    if ($rc != 0) exec("sudo -n /usr/bin/python3 $py $flag > /dev/null 2>&1 &");
     $msg = "Test started: fake Utah score on the window for 15 s, then a touchdown celebration, then the window goes back to the show.";
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cfg'])) {
@@ -31,7 +32,8 @@ $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : nul
 <ul><?php foreach ($st['games'] as $g) echo "<li>" . htmlspecialchars($g['team'] . ": " . $g['summary']) . "</li>"; ?>
 <?php if (!count($st['games'])) echo "<li>No tracked games today.</li>"; ?></ul>
 <?php } ?>
-<form method="post"><input type="hidden" name="test" value="1"><input type="submit" class="buttons" value="Test (fake Utah touchdown)"></form>
+<form method="post" style="display:inline"><input type="hidden" name="test" value="1"><input type="submit" class="buttons" value="Test (fake Utah touchdown)"></form>
+<form method="post" style="display:inline"><input type="hidden" name="test" value="takeover"><input type="submit" class="buttons" value="Takeover test (fake Indiana game, ~4 min)"></form>
 <h4>Recent log</h4>
 <pre style="max-height:260px;overflow:auto;font-size:11px"><?php
 foreach (array("/home/fpp/media/logs/house-scores.log") as $lf) {
