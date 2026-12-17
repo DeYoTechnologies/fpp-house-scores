@@ -12,7 +12,7 @@
     "utah_fb_td": "Sports - Utah TD_v1.fseq",
     "asu_fb_gameday": "Sports - ASU Gameday_v2.fseq",
     "asu_fb_td": "Sports - ASU TD_v2.fseq",
-    "asu_fb_win": "Sports - ASU Win_v3.fseq"
+    "asu_fb_win": "Sports - ASU Win_v4.fseq"
   },
   "teams": [
     {"key": "utah_fb", "league": "college-football", "abbr": "UTAH", "espn_id": "254", "color": [255, 16, 16], "priority": 1, "mode": "takeover", "party_every_min": 8, "enabled": true},
