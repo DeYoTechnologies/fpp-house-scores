@@ -189,8 +189,13 @@ class Director:
                 if act["kind"] != "gameday" and act["tries"] < 3:
                     self.queue.insert(0, act)
             if self.pending and not playing and now - self.pending["sent"] > 1.5 and now - self.idle_since > 1.0:
-                self.log(f"FPP stopped before {self.pending['name']} played - dropping it")
-                self.pending = None
+                act, self.pending = self.pending, None   # FPP stopped (e.g. the schedule ended) before it played
+                act["tries"] = act.get("tries", 0) + 1
+                if act["kind"] != "gameday" and act["tries"] < 3:
+                    self.queue.insert(0, act)            # a TD / party still plays - it is started next
+                    self.log(f"FPP stopped before {act['name']} played - starting it again")
+                else:
+                    self.log(f"FPP stopped before {act['name']} played - dropping it")
             if self.current:
                 self.during_action(self.current)
 
@@ -237,9 +242,14 @@ class Director:
         return None
 
     def send(self, act):
+        idle = (self.status or {}).get("status_name") != "playing"
+        # FPP idle (e.g. after the scheduled show ended): "Insert" would start it, but FPP's player still holds
+        # the schedule's stop time and stops it again within a second (Dec 16, 23:39). "Start Playlist" clears
+        # that stop time. While FPP plays, "Insert Playlist After Current" puts it between items as usual.
+        cmd = {"command": "Start Playlist", "args": [act["name"], "false", "false"]} if idle else \
+              {"command": "Insert Playlist After Current", "args": [act["name"], "-1", "-1", "false"]}
         try:
-            self.out._req("POST", "/api/command", {"command": "Insert Playlist After Current",
-                                                   "args": [act["name"], "-1", "-1", "false"]})
+            self.out._req("POST", "/api/command", cmd)
         except Exception as e:                       # not handed over: keep it queued and try again shortly
             if act["kind"] != "gameday":
                 self.queue.insert(0, act)
@@ -249,7 +259,8 @@ class Director:
         self.pending = act
         self.last_insert = f"{time.strftime('%H:%M:%S')} {act['name']}"
         if act["kind"] != "gameday" or not self.current or self.current["kind"] != "gameday":
-            self.log(f"insert after current: {act['name']} ({act['team']['key']} {act['event']})")
+            how = "start now (FPP idle)" if idle else "insert after current"
+            self.log(f"{how}: {act['name']} ({act['team']['key']} {act['event']})")
 
     def schedule_parties(self):
         now = time.time()
