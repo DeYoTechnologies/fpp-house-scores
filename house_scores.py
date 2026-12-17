@@ -68,9 +68,11 @@ def load_cfg():
     return cfg
 
 
-def write_status(games, any_live, cfg):
+def write_status(games, any_live, cfg, director=None, teams=None):
     st = {"updated": datetime.now().isoformat(timespec="seconds"), "enabled": cfg.get("enabled", True),
           "live": any_live,
+          "director": director.state() if director else None,
+          "teams": [{"key": t["key"], "league": t["league"], "mode": t.get("mode", "")} for t in (teams or [])],
           "games": [{"team": t["key"], "summary": g.summary(), "state": g.state, "start_utc": g.start}
                     for t, ev, g in games]}
     tmp = STATUS + ".tmp"
@@ -93,13 +95,26 @@ def main():
         time.sleep(300)
         cfg = load_cfg()
     teams = se.teams_from_config(cfg, log)
-    log("watching: " + ", ".join(f"{t['key']} ({t['league']}, {t['window']})" for t in teams))
+    log("watching: " + ", ".join(f"{t['key']} ({t['league']}, {t.get('mode')})" for t in teams))
     out = FppOutput(cfg, log=log)
     out.setup()                     # find / add the overlay model that covers the whole window
     director = Director(out, cfg, log)
     threading.Thread(target=director.run, daemon=True).start()
+    def refresh_status():                           # status page's Director panel, every 5 s
+        while True:
+            time.sleep(5)
+            try:
+                with open(STATUS) as f:
+                    st = json.load(f)
+                st["director"] = director.state()
+                with open(STATUS + ".tmp", "w") as f:
+                    json.dump(st, f, indent=1)
+                os.replace(STATUS + ".tmp", STATUS)
+            except Exception:
+                pass
+    threading.Thread(target=refresh_status, daemon=True).start()
     se.run_live(out, record_dir=RECORDS, teams=teams, log=log, director=director,
-                status_cb=lambda games, live: write_status(games, live, load_cfg()))
+                status_cb=lambda games, live: write_status(games, live, load_cfg(), director, teams))
 
 
 def _fake_event(abbr, tid, us, them, state="in", detail="1:42 - 4th"):

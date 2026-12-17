@@ -121,14 +121,32 @@ class Director:
         self.log(f"queued {act['kind']} for {team['key']} {event} (plays after the current item)")
 
     # ------------------------------------------------------------------ loop (own thread, ~2x a second)
+    def error(self, msg):
+        self.last_error = f"{time.strftime('%H:%M:%S')} {msg}"
+        if msg != getattr(self, "_last_logged", None):   # don't flood the log with the same error
+            self.log(msg)
+            self._last_logged = msg
+
+    def state(self):
+        """For the status page: what FPP is doing and what the Director is waiting on."""
+        st = self.status or {}
+        cp = st.get("current_playlist") or {}
+        fmt = lambda a: a and f"{a['name']} ({a['team']['key']} {a['event']})"
+        return {"fpp": st.get("status_name", "?"), "playlist": cp.get("playlist", ""),
+                "item": f"{cp.get('index', '')}/{cp.get('count', '')}", "sequence": st.get("current_sequence", ""),
+                "playing": fmt(self.current), "pending": fmt(self.pending),
+                "queue": [fmt(a) for a in self.queue], "takeover": sorted(self.takeovers),
+                "parties": sorted(self.parties), "last_insert": getattr(self, "last_insert", ""),
+                "last_error": getattr(self, "last_error", ""), "checked": time.strftime("%H:%M:%S")}
+
     def run(self):
         while True:
             try:
                 self.tick()
             except Exception as e:
-                self.log(f"director: {e!r}")
-                time.sleep(5)
-            time.sleep(0.5)
+                self.error(f"director: {e!r}")
+                time.sleep(2)
+            time.sleep(1.0)
 
     def takeover_game(self):
         if not self.takeovers:
@@ -161,6 +179,14 @@ class Director:
             elif self.current and not (playing and name == self.current["name"]):
                 self.end_action(self.current)            # it finished; the show (or nothing) took over
                 self.current = None
+            if self.pending and playing and not ours and (name, index) != self.last_item and self.last_item:
+                self.pending["items_seen"] += 1          # the show moved on without playing ours
+            if self.pending and (self.pending["items_seen"] >= 2 or now - self.pending["sent"] > 1200):
+                act, self.pending = self.pending, None
+                self.error(f"FPP never played {act['name']} - sending it again")
+                act["tries"] = act.get("tries", 0) + 1
+                if act["kind"] != "gameday" and act["tries"] < 3:
+                    self.queue.insert(0, act)
             if self.pending and not playing and now - self.pending["sent"] > 1.5 and now - self.idle_since > 1.0:
                 self.log(f"FPP stopped before {self.pending['name']} played - dropping it")
                 self.pending = None
@@ -176,14 +202,14 @@ class Director:
                     self.log("show is done for the night - win parties over")
                     self.parties.clear()
                 return
-            if self.pending:
-                return                                   # one pending insert at a time (FPP keeps only one)
             if playing and not ours:
                 item = (name, index)
                 new_item = item != self.last_item
                 self.last_item = item
             else:
                 new_item = False
+            if self.pending:
+                return                                   # one pending insert at a time (FPP keeps only one)
             self.schedule_parties()
             act = self.next_action(new_item)
             if act:
@@ -210,10 +236,17 @@ class Director:
         return None
 
     def send(self, act):
-        act["sent"] = time.time()
+        try:
+            self.out._req("POST", "/api/command", {"command": "Insert Playlist After Current",
+                                                   "args": [act["name"], "-1", "-1", "false"]})
+        except Exception as e:                       # not handed over: keep it queued and try again shortly
+            if act["kind"] != "gameday":
+                self.queue.insert(0, act)
+            self.error(f"insert {act['name']} failed: {e!r}")
+            return
+        act["sent"], act["items_seen"] = time.time(), 0
         self.pending = act
-        self.out._req("POST", "/api/command", {"command": "Insert Playlist After Current",
-                                               "args": [act["name"], "-1", "-1", "false"]})
+        self.last_insert = f"{time.strftime('%H:%M:%S')} {act['name']}"
         if act["kind"] != "gameday" or not self.current or self.current["kind"] != "gameday":
             self.log(f"insert after current: {act['name']} ({act['team']['key']} {act['event']})")
 

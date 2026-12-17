@@ -61,15 +61,34 @@ class FppOutput:
         self.need_restart = False
 
     # ---------------------------------------------------------------- http
+    # FPP's web server (Apache) only forwards /api/fppd, /api/command, /api/overlays and /api/models to fppd's own
+    # web server on port 32322. When one forwarded request fails, Apache answers 503 to EVERY forwarded request for
+    # about a minute - that is what broke the first real test (Dec 16). On the FPP box we talk to fppd directly.
+    FPPD_DIRECT = ("/api/fppd/", "/api/command", "/api/overlays/", "/api/models")
+
     def _req(self, method, path, body=None, ctype="application/json", timeout=8):
-        url = self.base + path
         data = None
         if body is not None:
             data = body if isinstance(body, (bytes, bytearray)) else json.dumps(body).encode()
         headers = {"Content-Type": ctype} if data is not None else {}
-        req = urllib.request.Request(url, data=data, method=method, headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return parse_json(r.read())
+        urls = [self.base + path]
+        if self.local and path.startswith(self.FPPD_DIRECT):
+            urls.insert(0, "http://127.0.0.1:32322" + path[4:])
+        last = None
+        for attempt in range(2):
+            for url in urls:
+                try:
+                    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+                    with urllib.request.urlopen(req, timeout=timeout) as r:
+                        return parse_json(r.read())
+                except urllib.error.HTTPError as e:
+                    if e.code not in (502, 503, 504):
+                        raise                          # a real answer (404 etc.) - callers handle it
+                    last = e
+                except (urllib.error.URLError, OSError) as e:
+                    last = e
+            time.sleep(0.5)
+        raise last
 
     def _model_path(self, tail="", model=None):
         return f"/api/overlays/model/{urllib.parse.quote(model or self.model)}{tail}"

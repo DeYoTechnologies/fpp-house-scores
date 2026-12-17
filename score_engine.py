@@ -176,6 +176,7 @@ class Game:
             raise KeyError("team not in event")
         self.id = str(ev["id"])
         self.start = ev.get("date", "")
+
         self.state = ty.get("state", "pre")                # pre / in / post
         self.status_name = ty.get("name", "")              # STATUS_IN_PROGRESS, STATUS_HALFTIME, STATUS_END_PERIOD, STATUS_FINAL
         self.detail = ty.get("shortDetail") or ty.get("detail") or ""
@@ -194,6 +195,13 @@ class Game:
         sit = comp.get("situation") or {}
         if "possession" in sit:
             self.possession_us = str(sit["possession"]) == team["espn_id"]
+
+    def hours_since_start(self):
+        try:
+            t = datetime.fromisoformat(self.start.replace("Z", "+00:00"))
+            return (datetime.now(timezone.utc) - t).total_seconds() / 3600
+        except (ValueError, TypeError):
+            return 99
 
     @property
     def margin(self):
@@ -229,7 +237,9 @@ class Detector:
     def update(self, g):
         p, ev = self.prev, []
         self.prev = g
-        if p is None:                       # first look (e.g. service just restarted): no history, celebrate nothing
+        if p is None:                       # first look (e.g. service just restarted): no history, celebrate nothing,
+            if g.state == "post" and g.result() == "WIN" and g.hours_since_start() < 6:
+                return [("WIN", {"final": g.summary(), "late": True})]   # ...except tonight's win party
             return ev
         if p.state == "pre" and g.state == "in":
             ev.append(("GAME_START", {}))

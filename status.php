@@ -29,6 +29,19 @@ $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : nul
 <h4>Status</h4>
 <?php if (!$st) { echo "<p>No status yet (the service writes one after its first check).</p>"; } else { ?>
 <p>Last check: <?php echo htmlspecialchars($st['updated']); ?> &middot; <?php echo $st['live'] ? "<b>GAME LIVE</b>" : "no live game"; ?></p>
+<?php if (!empty($st['director'])) { $d = $st['director']; ?>
+<h3>Between-songs director</h3>
+<table class="fppTable">
+<tr><td>FPP</td><td><?php echo htmlspecialchars($d['fpp'] . " - playlist '" . $d['playlist'] . "' item " . $d['item'] . " " . $d['sequence']); ?></td></tr>
+<tr><td>Playing (ours)</td><td><?php echo htmlspecialchars($d['playing'] ?: "-"); ?></td></tr>
+<tr><td>Waiting for the song to end</td><td><?php echo htmlspecialchars($d['pending'] ?: "-"); ?></td></tr>
+<tr><td>Queued</td><td><?php echo htmlspecialchars(count($d['queue']) ? implode(", ", $d['queue']) : "-"); ?></td></tr>
+<tr><td>Takeover / win parties</td><td><?php echo htmlspecialchars((count($d['takeover']) ? implode(", ", $d['takeover']) : "-") . " / " . (count($d['parties']) ? implode(", ", $d['parties']) : "-")); ?></td></tr>
+<tr><td>Last insert</td><td><?php echo htmlspecialchars($d['last_insert'] ?: "-"); ?></td></tr>
+<tr><td>Last problem</td><td><?php echo htmlspecialchars($d['last_error'] ?: "none"); ?></td></tr>
+<tr><td>Checked</td><td><?php echo htmlspecialchars($d['checked']); ?></td></tr>
+</table>
+<?php } ?>
 <ul><?php foreach ($st['games'] as $g) echo "<li>" . htmlspecialchars($g['team'] . ": " . $g['summary']) . "</li>"; ?>
 <?php if (!count($st['games'])) echo "<li>No tracked games today.</li>"; ?></ul>
 <?php } ?>
@@ -44,7 +57,7 @@ foreach (array("/home/fpp/media/logs/house-scores.log") as $lf) {
 }
 ?></pre>
 <h4>Teams</h4>
-<ul><?php $cj = json_decode($cfg, true); foreach (($cj['teams'] ?? array()) as $t) { if (is_array($t)) echo "<li>" . htmlspecialchars($t['key'] . " - " . $t['league'] . " - mode: " . ($t['mode'] ?? (($t['window'] ?? 'live') == 'final' ? 'periods' : 'breaks')) . (empty($t['enabled']) ? " (off)" : "")) . "</li>"; } ?></ul>
+<ul><?php if (!empty($st['teams'])) { foreach ($st['teams'] as $t) echo "<li>" . htmlspecialchars($t['key'] . " - " . $t['league'] . " - mode: " . $t['mode']) . "</li>"; } else { $cj = json_decode($cfg, true); foreach (($cj['teams'] ?? array()) as $t) { if (is_array($t)) echo "<li>" . htmlspecialchars($t['key'] . " - " . $t['league'] . (empty($t['enabled']) ? " (off)" : "")) . "</li>"; } } ?></ul>
 <p>To add a team: copy one team block in the settings below, change key, league (college-football, nfl,
 mens-college-basketball, womens-college-basketball, nba, mls) and abbr (ESPN's short name, e.g. BUF); you can leave
 out espn_id and it is looked up. mode: "takeover" = game-day look instead of the show, "breaks" = a 15 s score
