@@ -10,13 +10,13 @@
   "final_hold_min": 30,
   "celebrations": {
     "utah_fb_td": "Sports - Utah TD_v1.fseq",
-    "asu_fb_gameday": "Sports - ASU Gameday_v1.fseq",
-    "asu_fb_td": "Sports - ASU TD_v1.fseq",
-    "asu_fb_win": "Sports - ASU Win_v2.fseq"
+    "asu_fb_gameday": "Sports - ASU Gameday_v2.fseq",
+    "asu_fb_td": "Sports - ASU TD_v2.fseq",
+    "asu_fb_win": "Sports - ASU Win_v3.fseq"
   },
   "teams": [
     {"key": "utah_fb", "league": "college-football", "abbr": "UTAH", "espn_id": "254", "color": [255, 16, 16], "priority": 1, "mode": "takeover", "party_every_min": 8, "enabled": true},
-    {"key": "asu_fb", "league": "college-football", "abbr": "ASU", "espn_id": "9", "color": [180, 0, 60], "priority": 0, "mode": "takeover", "party_every_min": 8, "enabled": true, "auto_add": true, "until": "2026-12-22"},
+    {"key": "asu_fb", "league": "college-football", "abbr": "ASU", "espn_id": "9", "color": [200, 0, 25], "priority": 0, "mode": "takeover", "party_every_min": 8, "enabled": true, "auto_add": true, "until": "2026-12-22"},
     {"key": "bills", "league": "nfl", "abbr": "BUF", "espn_id": "2", "color": [0, 70, 255], "priority": 2, "mode": "periods", "celebrate": ["TD"], "party_every_min": 12, "enabled": true},
     {"key": "uk_mbb", "league": "mens-college-basketball", "abbr": "UK", "espn_id": "96", "color": [32, 96, 255], "priority": 3, "mode": "breaks", "party_every_min": 8, "enabled": true},
     {"key": "usu_mbb", "league": "mens-college-basketball", "abbr": "USU", "espn_id": "328", "color": [90, 160, 255], "priority": 4, "mode": "breaks", "party_every_min": 8, "enabled": true},

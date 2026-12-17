@@ -55,9 +55,12 @@ def load_cfg():
     offered = {t["key"] for t in cfg["teams"] if t.get("auto_add")}
     teams = [t for t in user.get("teams", []) if isinstance(t, dict)]
     have = {t.get("key") for t in teams}
-    kept = [t for t in user.get("teams", []) if not (isinstance(t, dict) and t.get("auto_add") and t.get("key") not in offered)]
+    current = {t["key"]: t for t in cfg["teams"] if t.get("auto_add")}
+    kept = [current.get(t.get("key"), t) if isinstance(t, dict) and t.get("auto_add") else t   # plugin-managed teams
+            for t in user.get("teams", [])                                                   # follow the plugin
+            if not (isinstance(t, dict) and t.get("auto_add") and t.get("key") not in offered)]
     added = [t for t in cfg["teams"] if t.get("auto_add") and t["key"] not in have] if user.get("teams") else []
-    if added or len(kept) != len(user.get("teams", [])):
+    if added or kept != user.get("teams", []):
         user["teams"] = kept + added
         with open(CFG, "w") as f:
             json.dump(user, f, indent=2)
@@ -209,7 +212,7 @@ def run_test_takeover(d=None):
     d = d or _standalone_director()
     log("TAKEOVER TEST: starting")
     team = se.make_team({"key": "asu_fb_test", "seq": "asu_fb", "league": "college-football", "abbr": "ASU",
-                         "espn_id": "9", "color": [180, 0, 60], "priority": 0, "mode": "takeover"})
+                         "espn_id": "9", "color": [200, 0, 25], "priority": 0, "mode": "takeover"})
     if not d.gameday_name(team):
         log("TAKEOVER TEST: 'Sports - asu_fb_gameday' playlist missing - is 'Sports - ASU Gameday_v1.fseq' on FPP?")
         return

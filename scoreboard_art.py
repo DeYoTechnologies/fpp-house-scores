@@ -85,12 +85,18 @@ def period_text(g):
     clock = (g.clock or "").split(".")[0]
     return f"{p} {clock}".strip()
 
+def text_color(c):
+    m = max(c) or 1
+    return tuple(int(round(v * 255 / m)) for v in c) if m < 230 else tuple(c)
+
+
 def frame(g):
     px = [[OFF] * W for _ in range(H)]
     tc = g.team["color"]
     for x in range(2, 34):
         px[1][x] = tc
-    rows = [(g.team["abbr"], tc, g.us_score, 3), (g.them_abbr, g.them_color, g.them_score, 12)]
+    # team names: lift dark team colors (maroon, navy) to full strength so the letters read on the window
+    rows = [(g.team["abbr"], text_color(tc), g.us_score, 3), (g.them_abbr, text_color(g.them_color), g.them_score, 12)]
     for abbr, col, score, y in rows:
         put_text(px, abbr[:5], 1, y + 1, col, F5)
         s = str(score)
