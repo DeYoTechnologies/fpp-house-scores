@@ -81,13 +81,42 @@ def write_status(games, any_live, cfg, director=None, teams=None):
     os.replace(tmp, STATUS)
 
 
+def _other_copies():
+    me, found = os.getpid(), []
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == me:
+            continue
+        try:
+            with open(f"/proc/{d}/cmdline", "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        if any(a.endswith(b"house_scores.py") for a in args) and not any(a.startswith(b"--test") for a in args) \
+                and any(b"python" in a for a in args[:1]):
+            found.append(int(d))
+    return found
+
+
 def main():
     lock = open("/tmp/house-scores.lock", "a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)      # one copy only
-    except OSError:
-        log("already running")
-        return
+    for attempt in range(3):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # one copy only
+            break
+        except OSError:
+            # the newest copy wins: an older copy (e.g. from before a plugin update) is stopped so the
+            # current code runs. Test runs (--test / --test-takeover) don't take the lock and are left alone.
+            old = _other_copies()
+            if not old or attempt == 2:
+                log("already running")
+                return
+            log(f"stopping an older copy (pid {', '.join(map(str, old))}) so this version takes over")
+            for pid in old:
+                try:
+                    os.kill(pid, 15)
+                except OSError:
+                    pass
+            time.sleep(5)
     cfg = load_cfg()
     log("House Scores starting")
     while not cfg.get("enabled", True):                       # paused from the status page
