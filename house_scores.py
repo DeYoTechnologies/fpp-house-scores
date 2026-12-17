@@ -7,7 +7,7 @@ Status : /home/fpp/media/config/house-scores-status.json  (shown on the status p
 Log    : /home/fpp/media/logs/house-scores.log
 Records: /home/fpp/media/logs/house-scores-games/*.jsonl  (every ESPN snapshot, for replaying games later)
 """
-import fcntl, json, os, shutil, sys, time
+import fcntl, json, os, shutil, sys, time, traceback
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -142,6 +142,7 @@ def main():
             except Exception:
                 pass
     threading.Thread(target=refresh_status, daemon=True).start()
+    threading.Thread(target=watch_test_requests, args=(director,), daemon=True).start()
     se.run_live(out, record_dir=RECORDS, teams=teams, log=log, director=director,
                 status_cb=lambda games, live: write_status(games, live, load_cfg(), director, teams))
 
@@ -155,64 +156,121 @@ def _fake_event(abbr, tid, us, them, state="in", detail="1:42 - 4th"):
                 {"id": "999", "homeAway": "away", "score": str(them), "team": {"id": "999", "abbreviation": "TEST", "color": "ffc800"}}]}]}
 
 
-def _run_director(d, out, until, limit=600):
+TEST_REQ = "/home/fpp/media/config/house-scores-test.request"
+
+
+def _wait(d, until, limit=600, standalone=False):
+    """Wait until `until()` - the service's own director thread does the work (standalone: tick it here)."""
     t0 = time.time()
     while time.time() - t0 < limit and not until():
-        d.tick()
+        if standalone:
+            d.tick()
         time.sleep(0.5)
 
 
-def run_test():
-    """Status-page 'Test' button: after the current song, a fake Utah score break, then the touchdown celebration,
-    then the show carries on. (If the show isn't running, it plays right away.)"""
-    log(f"TEST: starting (user id {os.getuid()})")
+def _standalone_director():
     cfg = load_cfg()
-    team = se.make_team([t for t in se.DEFAULT_TEAMS if t["key"] == "utah_fb"][0])
     out = FppOutput(cfg, log=log)
     out.setup()
     d = Director(out, cfg, log)
     d.test_mode = True
+    return d
+
+
+def _test_busy(d):
+    return any(a.get("test") for a in d.queue + [d.pending, d.current] if a)
+
+
+def run_test(d=None):
+    """'Test' button: after the current song, a fake Utah score break, then the touchdown celebration, then the
+    show carries on. Runs through the service's queue, so it lines up behind real moments instead of colliding."""
+    standalone = d is None
+    d = d or _standalone_director()
+    log("TEST: starting")
+    team = se.make_team(dict([t for t in se.DEFAULT_TEAMS if t["key"] == "utah_fb"][0], key="utah_fb_test", seq="utah_fb"))
     g = se.Game(_fake_event("UTAH", "254", 27, 21), team)
-    d.queue.append({"kind": "break", "name": d.prefix + "break", "team": team, "game": g, "event": "SCORE"})
-    d.add_moment(team, g, "TD")
-    _run_director(d, out, lambda: not (d.queue or d.pending or d.current))
+    with d.lock:
+        d.test_running = "touchdown"
+        d.queue.append({"kind": "break", "name": d.prefix + "break", "team": team, "game": g, "event": "SCORE", "test": True})
+        d.add_moment(team, g, "TD")
+        for a in d.queue:
+            if a["team"]["key"] == "utah_fb_test":
+                a["test"] = True
+    _wait(d, lambda: not _test_busy(d), standalone=standalone)
+    d.test_running = ""
     log("TEST: done")
 
 
-def run_test_takeover():
-    """Status-page 'Takeover test': a fake Arizona State game takes over the house after the current song - two game-day
+def run_test_takeover(d=None):
+    """'Takeover test': a fake Arizona State game takes over the house after the current song - two game-day
     loop items, a touchdown (window flash + TD celebration), one more loop item, the final -> win party, then the
     show carries on. About 4 minutes."""
-    log(f"TAKEOVER TEST: starting (user id {os.getuid()})")
-    cfg = load_cfg()
-    team = se.make_team({"key": "asu_fb", "league": "college-football", "abbr": "ASU", "espn_id": "9",
-                         "color": [180, 0, 60], "priority": 0, "mode": "takeover"})   # the Dec 22 test team
-    out = FppOutput(cfg, log=log)
-    out.setup()
-    d = Director(out, cfg, log)
-    d.test_mode = True
+    standalone = d is None
+    d = d or _standalone_director()
+    log("TAKEOVER TEST: starting")
+    team = se.make_team({"key": "asu_fb_test", "seq": "asu_fb", "league": "college-football", "abbr": "ASU",
+                         "espn_id": "9", "color": [180, 0, 60], "priority": 0, "mode": "takeover"})
     if not d.gameday_name(team):
         log("TAKEOVER TEST: 'Sports - asu_fb_gameday' playlist missing - is 'Sports - ASU Gameday_v1.fseq' on FPP?")
         return
-    d.handle(team, se.Game(_fake_event("ASU", "9", 20, 21, detail="5:12 - 4th"), team), [])
-    loops = lambda n: (lambda: d.current and d.current["kind"] == "gameday" and d.current.get("n", 0) >= n)
+    d.test_running = "takeover"
     seen = {"n": 0, "last": None}
     def count():                                   # number of game-day items started so far
         c = d.current
         if c and c["kind"] == "gameday" and c is not seen["last"]:
             seen["last"] = c; seen["n"] += 1
         return seen["n"]
-    _run_director(d, out, lambda: count() >= 3)
-    log("TAKEOVER TEST: touchdown!")
-    g = se.Game(_fake_event("ASU", "9", 27, 21, detail="3:40 - 4th"), team)
-    d.handle(team, g, [("TD", {})])
-    _run_director(d, out, lambda: count() >= 5)
-    log("TAKEOVER TEST: final - win party next")
-    d.handle(team, se.Game(_fake_event("ASU", "9", 27, 21, state="post", detail="Final"), team), [("WIN", {})])
-    _run_director(d, out, lambda: d.current and d.current["event"] == "WIN")
-    d.parties.clear()                              # one party is enough for a test
-    _run_director(d, out, lambda: not (d.queue or d.pending or d.current))
+    try:
+        d.handle(team, se.Game(_fake_event("ASU", "9", 20, 21, detail="5:12 - 4th"), team), [])
+        _wait(d, lambda: count() >= 3, standalone=standalone)
+        log("TAKEOVER TEST: touchdown!")
+        d.handle(team, se.Game(_fake_event("ASU", "9", 27, 21, detail="3:40 - 4th"), team), [("TD", {})])
+        _wait(d, lambda: count() >= 5, standalone=standalone)
+        log("TAKEOVER TEST: final - win party next")
+        d.handle(team, se.Game(_fake_event("ASU", "9", 27, 21, state="post", detail="Final"), team), [("WIN", {})])
+        _wait(d, lambda: bool(d.current and d.current["event"] == "WIN" and d.current["team"]["key"] == "asu_fb_test"),
+              standalone=standalone)
+    finally:
+        with d.lock:
+            d.parties.pop("asu_fb_test", None)     # one party is enough for a test
+            d.takeovers.pop("asu_fb_test", None)
+        _wait(d, lambda: not any(a["team"]["key"] == "asu_fb_test" for a in d.queue + [d.pending, d.current] if a),
+              standalone=standalone)
+        d.test_running = ""
     log("TAKEOVER TEST: done - back to the show")
+
+
+def watch_test_requests(director):
+    """The status page drops a request file; the service runs the test with its own director."""
+    while True:
+        time.sleep(1)
+        try:
+            if not os.path.exists(TEST_REQ):
+                continue
+            with open(TEST_REQ) as f:
+                req = json.load(f)
+            os.remove(TEST_REQ)
+            if getattr(director, "test_running", ""):
+                log("test request ignored - a test is already running")
+                continue
+            if time.time() - float(req.get("t", 0)) > 600:
+                continue                           # stale request from before a restart
+            fn = run_test_takeover if req.get("kind") == "takeover" else run_test
+            threading.Thread(target=_safe_test, args=(fn, director), daemon=True).start()
+        except Exception as e:
+            log(f"test request: {e!r}")
+            try:
+                os.remove(TEST_REQ)
+            except OSError:
+                pass
+
+
+def _safe_test(fn, director):
+    try:
+        fn(director)
+    except Exception:
+        director.test_running = ""
+        log("TEST FAILED: " + traceback.format_exc().replace("\n", " | "))
 
 
 if __name__ == "__main__" and ("--test" in sys.argv or "--test-takeover" in sys.argv):

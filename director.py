@@ -64,7 +64,7 @@ class Director:
 
     # ------------------------------------------------------------------ from the score engine
     def gameday_name(self, team):
-        n = f"{self.prefix}{team['key']}_gameday"
+        n = f"{self.prefix}{team.get('seq', team['key'])}_gameday"
         return n if n in self.out.playlists() else None
 
     def handle(self, team, game, events):
@@ -104,7 +104,7 @@ class Director:
                     a["game"] = game                     # queued / playing moments show the newest score
 
     def add_moment(self, team, game, event):
-        seq = f"{team['key']}_{EVENT_SEQ[event]}" if event in EVENT_SEQ else None
+        seq = f"{team.get('seq', team['key'])}_{EVENT_SEQ[event]}" if event in EVENT_SEQ else None
         has_seq = seq and self.prefix + seq in self.out.playlists()
         if has_seq:
             act = {"kind": "celebration", "name": self.prefix + seq, "team": team, "game": game, "event": event}
@@ -137,6 +137,7 @@ class Director:
                 "playing": fmt(self.current), "pending": fmt(self.pending),
                 "queue": [fmt(a) for a in self.queue], "takeover": sorted(self.takeovers),
                 "parties": sorted(self.parties), "last_insert": getattr(self, "last_insert", ""),
+                "test": getattr(self, "test_running", ""),
                 "last_error": getattr(self, "last_error", ""), "checked": time.strftime("%H:%M:%S")}
 
     def run(self):
@@ -254,7 +255,8 @@ class Director:
         now = time.time()
         busy = [a for a in self.queue + [self.pending, self.current] if a]
         for key, p in self.parties.items():
-            if now >= p["next"] and now - self.last_party >= PARTY_MIN_GAP and \
+            gap_ok = now - self.last_party >= PARTY_MIN_GAP or key.endswith("_test")   # a test doesn't wait its turn
+            if now >= p["next"] and gap_ok and \
                     not any(a["event"] == "WIN" for a in busy):
                 self.add_moment(p["team"], p["game"], "WIN")
                 p["next"] = now + p["every"]

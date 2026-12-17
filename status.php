@@ -3,13 +3,19 @@ $cfgFile = "/home/fpp/media/config/house-scores.json";
 $stFile = "/home/fpp/media/config/house-scores-status.json";
 $msg = "";
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['test'])) {
-    $flag = ($_POST['test'] === 'takeover') ? '--test-takeover' : '--test';
-    // sudo: fppd's shared overlay buffer is root-owned; the log is also written by the root service
-    // run outside the web server (its own systemd unit, as root) - the test writes the shared log itself
-    $py = escapeshellarg(dirname(__FILE__) . "/house_scores.py");
-    exec("sudo -n systemd-run --unit=fpp-house-scores-test --collect /usr/bin/python3 $py $flag > /dev/null 2>&1", $o, $rc);
-    if ($rc != 0) exec("sudo -n /usr/bin/python3 $py $flag > /dev/null 2>&1 &");
-    $msg = "Test started: fake Utah score on the window for 15 s, then a touchdown celebration, then the window goes back to the show.";
+    // The running service does the test through its own queue (one queue, so a test never collides with a
+    // real score moment). It picks the request up within a couple of seconds.
+    $kind = ($_POST['test'] === 'takeover') ? 'takeover' : 'touchdown';
+    $req = "/home/fpp/media/config/house-scores-test.request";
+    $stNow = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : null;
+    if (file_exists($req) || !empty($stNow['director']['test'])) {
+        $msg = "A test is already running - wait for it to finish (see the log below).";
+    } else {
+        file_put_contents($req, json_encode(array("kind" => $kind, "t" => time())));
+        $msg = ($kind == 'takeover')
+            ? "Takeover test queued: after the current song, a fake Arizona State game takes over (~4 min), then the show carries on."
+            : "Test queued: after the current song, a fake Utah score for 15 s, then the touchdown celebration, then the show carries on.";
+    }
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cfg'])) {
     $j = json_decode($_POST['cfg'], true);
@@ -23,6 +29,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cfg'])) {
 $cfg = file_exists($cfgFile) ? file_get_contents($cfgFile) : file_get_contents(dirname(__FILE__) . "/config.default.json");
 $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : null;
 ?>
+<?php if ($_SERVER['REQUEST_METHOD'] === 'POST') { ?>
+<script>if (window.history.replaceState) { window.history.replaceState(null, null, window.location.href); }</script>
+<?php } ?>
 <div class="container-fluid">
 <h2>House Scores</h2>
 <?php if ($msg) echo "<p><b>" . htmlspecialchars($msg) . "</b></p>"; ?>
@@ -37,6 +46,7 @@ $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : nul
 <tr><td>Waiting for the song to end</td><td><?php echo htmlspecialchars($d['pending'] ?: "-"); ?></td></tr>
 <tr><td>Queued</td><td><?php echo htmlspecialchars(count($d['queue']) ? implode(", ", $d['queue']) : "-"); ?></td></tr>
 <tr><td>Takeover / win parties</td><td><?php echo htmlspecialchars((count($d['takeover']) ? implode(", ", $d['takeover']) : "-") . " / " . (count($d['parties']) ? implode(", ", $d['parties']) : "-")); ?></td></tr>
+<tr><td>Test</td><td><?php echo htmlspecialchars(!empty($d['test']) ? $d['test'] : "-"); ?></td></tr>
 <tr><td>Last insert</td><td><?php echo htmlspecialchars($d['last_insert'] ?: "-"); ?></td></tr>
 <tr><td>Last problem</td><td><?php echo htmlspecialchars($d['last_error'] ?: "none"); ?></td></tr>
 <tr><td>Checked</td><td><?php echo htmlspecialchars($d['checked']); ?></td></tr>
