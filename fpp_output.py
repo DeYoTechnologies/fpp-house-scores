@@ -96,7 +96,7 @@ class FppOutput:
     # ---------------------------------------------------------------- whole-window model
     def setup(self):
         """Pick the overlay model that covers the whole window (see module doc)."""
-        if self._setup_done:
+        if self._setup_done or time.time() < getattr(self, "_setup_retry_at", 0):
             return
         self._setup_done = True
         try:
@@ -123,7 +123,9 @@ class FppOutput:
             if self.local and os.access(os.path.dirname(MODELS_JSON), os.W_OK):
                 self.add_full_model(wm, nodes, per)
         except Exception as e:
-            self.log(f"overlay setup: {e!r} - drawing on {self.grid_model}")
+            # fppd still starting (503 right after a restart): draw on the grid model for now, look again in 30 s
+            self.log(f"overlay setup: {e!r} - drawing on {self.grid_model} for now, trying again in 30 s")
+            self._setup_done, self._setup_retry_at = False, time.time() + 30
 
     def add_full_model(self, wm, nodes, per):
         try:
