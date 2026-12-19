@@ -46,6 +46,7 @@ $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : nul
 <tr><td>Waiting for the song to end</td><td><?php echo htmlspecialchars($d['pending'] ?: "-"); ?></td></tr>
 <tr><td>Queued</td><td><?php echo htmlspecialchars(count($d['queue']) ? implode(", ", $d['queue']) : "-"); ?></td></tr>
 <tr><td>Takeover / win parties</td><td><?php echo htmlspecialchars((count($d['takeover']) ? implode(", ", $d['takeover']) : "-") . " / " . (count($d['parties']) ? implode(", ", $d['parties']) : "-")); ?></td></tr>
+<tr><td>Playoff games</td><td><?php echo htmlspecialchars(!empty($d['watch']) ? implode(" / ", $d['watch']) : "-"); ?></td></tr>
 <tr><td>Test</td><td><?php echo htmlspecialchars(!empty($d['test']) ? $d['test'] : "-"); ?></td></tr>
 <tr><td>Last insert</td><td><?php echo htmlspecialchars($d['last_insert'] ?: "-"); ?></td></tr>
 <tr><td>Last problem</td><td><?php echo htmlspecialchars($d['last_error'] ?: "none"); ?></td></tr>

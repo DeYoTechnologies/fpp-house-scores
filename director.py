@@ -32,6 +32,7 @@ from fpp_output import window_celebration, DISABLED
 
 BREAK = "break"
 BREAK_SECONDS = 15
+WATCH_PER_GAME = 6           # seconds each playoff game is on the window during a watch break (1-3 games)
 PARTY_MIN_GAP = 300          # seconds between any two win parties (several winners take turns)
 SHOW_SEEN_S = 4 * 3600       # a takeover may run on after the show stops if the show played within this long
 PARTY_SCORE = (1.0, 8.0)     # win party: the plugin draws the FINAL score on the window during these seconds
@@ -60,7 +61,14 @@ class Director:
         self.last_item = None      # (playlist, index) of the show item we last saw
         self.show_seen = 0         # last time the show (not one of ours) was playing
         self.status = {}
+        self.watch = {}            # event id -> {"game", "final_at", "half_shown", "final_shown"} (neutral games)
+        self.watch_spec = {}
+        self.last_watch = 0
         self.out.ensure_break_playlist(BREAK_SECONDS)
+        for n in (1, 2, 3):        # watch breaks: 6 s per game shown
+            for tw in ("", "_b"):
+                self.out._ensure_playlist(f"{self.prefix}watch{n}{tw}",
+                                          {"type": "pause", "duration": WATCH_PER_GAME * n}, "House Scores playoff scores")
 
     # ------------------------------------------------------------------ from the score engine
     def gameday_name(self, team):
@@ -103,6 +111,47 @@ class Director:
                 if a["team"]["key"] == key:
                     a["game"] = game                     # queued / playing moments show the newest score
 
+    def watch_update(self, spec, games):
+        """Neutral games (every CFP game): a short score break about every `every_min` minutes while any is on,
+        right away at halftime and at the final, and finals stay in the rotation for `final_hold_min`."""
+        now = time.time()
+        with self.lock:
+            self.watch_spec = spec
+            for g in games:
+                if g.state == "pre":
+                    continue
+                w = self.watch.setdefault(g.id, {"half_shown": False, "final_shown": False, "final_at": None})
+                if g.state == "post" and w["final_at"] is None:
+                    # first seen already final (e.g. a restart): estimate when it ended (~3.5 h after kickoff)
+                    w["final_at"] = now - max(0.0, g.hours_since_start() - 3.5) * 3600
+                    if now - w["final_at"] > 60:
+                        w["final_shown"] = True          # not news any more - just stays in the rotation
+                if g.status_name != "STATUS_HALFTIME":
+                    w["half_shown"] = w["half_shown"] and g.period <= 2
+                w["game"] = g
+            hold = 60 * float(spec.get("final_hold_min", 120))
+            for k, w in list(self.watch.items()):
+                if w["final_at"] and now - w["final_at"] > hold:
+                    del self.watch[k]
+
+    def watch_due(self):
+        if self.takeovers or not self.watch:
+            return None                                  # a takeover game owns the house
+        now, spec = time.time(), self.watch_spec
+        ws = sorted(self.watch.values(), key=lambda w: (w["game"].state != "in", w["game"].start))
+        live = [w for w in ws if w["game"].state == "in"]
+        urgent = [w for w in live if w["game"].status_name == "STATUS_HALFTIME" and not w["half_shown"]] + \
+                 [w for w in ws if w["game"].state == "post" and not w["final_shown"]]
+        every = 60 * float(spec.get("every_min", 5) if live else spec.get("final_every_min", 10))
+        if not urgent and now - self.last_watch < every:
+            return None
+        pick = (urgent + [w for w in ws if w not in urgent])[:3]
+        name = f"{self.prefix}watch{len(pick)}"
+        if self.current and self.current["name"] == name:
+            name += "_b"
+        g0 = pick[0]["game"]
+        return {"kind": BREAK, "name": name, "team": g0.team, "game": g0, "event": "WATCH", "watch": pick}
+
     def add_moment(self, team, game, event):
         seq = f"{team.get('seq', team['key'])}_{EVENT_SEQ[event]}" if event in EVENT_SEQ else None
         has_seq = seq and self.prefix + seq in self.out.playlists()
@@ -138,6 +187,8 @@ class Director:
                 "queue": [fmt(a) for a in self.queue], "takeover": sorted(self.takeovers),
                 "parties": sorted(self.parties), "last_insert": getattr(self, "last_insert", ""),
                 "test": getattr(self, "test_running", ""),
+                "watch": [w["game"].team["abbr"] + f" {w['game'].us_score}-{w['game'].them_score} " + w["game"].them_abbr
+                          + f" ({w['game'].detail})" for w in self.watch.values()],
                 "last_error": getattr(self, "last_error", ""), "checked": time.strftime("%H:%M:%S")}
 
     def run(self):
@@ -236,6 +287,10 @@ class Director:
             if base:
                 name = base + "_b" if cur and cur["name"] == base else base
                 return {"kind": "gameday", "name": name, "team": tg.team, "game": tg, "event": "GAMEDAY"}
+        if cur is None and (self.status or {}).get("status_name") == "playing":
+            act = self.watch_due()
+            if act:
+                return act
         if cur is None and new_show_item and self.live:
             g = sorted(self.live.values(), key=lambda g: g.team.get("priority", 50))[0]
             return {"kind": BREAK, "name": self.prefix + BREAK, "team": g.team, "game": g, "event": "SCORE"}
@@ -281,7 +336,15 @@ class Director:
         a["t0"] = time.time()
         a["shown"] = None
         if a["kind"] == BREAK:
-            a["frames"] = [] if a["event"] in ("SCORE", "FINAL") else window_celebration(a["game"], a["event"])
+            a["frames"] = [] if a["event"] in ("SCORE", "FINAL", "WATCH") else window_celebration(a["game"], a["event"])
+            if a.get("watch"):
+                self.last_watch = a["t0"]
+                for w in a["watch"]:
+                    g = w["game"]
+                    w["half_shown"] = w["half_shown"] or g.status_name == "STATUS_HALFTIME"
+                    w["final_shown"] = w["final_shown"] or g.state == "post"
+                self.log("playoff scores: " + " | ".join(w["game"].team["abbr"] + f" {w['game'].us_score}-{w['game'].them_score} "
+                                                          + w["game"].them_abbr + f" ({w['game'].detail})" for w in a["watch"]))
         elif a["kind"] == "celebration" and self.out.overlay_on:
             self.out.set_state(DISABLED)
 
@@ -307,6 +370,9 @@ class Director:
                 if px is None:
                     self.flash = None
             px = px or sa.frame(g)
+        elif a.get("watch"):                             # playoff scores: each game WATCH_PER_GAME seconds
+            i = min(int(el // WATCH_PER_GAME), len(a["watch"]) - 1)
+            px = sa.frame(a["watch"][i]["game"])
         else:                                            # break
             t = 0.0
             for f, hold in a.get("frames", []):

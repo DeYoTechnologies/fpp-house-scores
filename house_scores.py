@@ -146,6 +146,7 @@ def main():
                 pass
     threading.Thread(target=refresh_status, daemon=True).start()
     threading.Thread(target=watch_test_requests, args=(director,), daemon=True).start()
+    threading.Thread(target=watch_loop, args=(director, teams), daemon=True).start()
     se.run_live(out, record_dir=RECORDS, teams=teams, log=log, director=director,
                 status_cb=lambda games, live: write_status(games, live, load_cfg(), director, teams))
 
@@ -241,6 +242,23 @@ def run_test_takeover(d=None):
               standalone=standalone)
         d.test_running = ""
     log("TAKEOVER TEST: done - back to the show")
+
+
+def watch_loop(director, teams):
+    """Neutral games (settings "watch", default: every College Football Playoff game) -> director.watch_update."""
+    skip = {t["espn_id"] for t in teams if t.get("mode") == "takeover"}     # Utah / test team: their own takeover
+    while True:
+        live = False
+        try:
+            for spec in load_cfg().get("watch", se.DEFAULT_WATCH):
+                if not spec.get("enabled", True):
+                    continue
+                games = se.watch_games(spec, skip_ids=skip)
+                director.watch_update(spec, games)
+                live = live or any(g.state == "in" for g in games)
+        except Exception as e:
+            log(f"playoff scores: {e!r}")
+        time.sleep(30 if live else 300)
 
 
 def watch_test_requests(director):

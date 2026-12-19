@@ -14,6 +14,18 @@
     "asu_fb_td": "Sports - ASU TD_v2.fseq",
     "asu_fb_win": "Sports - ASU Win_v4.fseq"
   },
+  "watch": [
+    {
+      "key": "cfp",
+      "league": "college-football",
+      "match": "College Football Playoff",
+      "every_min": 5,
+      "final_every_min": 10,
+      "final_hold_min": 120,
+      "exclude": [],
+      "enabled": true
+    }
+  ],
   "teams": [
     {"key": "utah_fb", "league": "college-football", "abbr": "UTAH", "espn_id": "254", "color": [255, 16, 16], "priority": 1, "mode": "takeover", "party_every_min": 8, "enabled": true},
     {"key": "asu_fb", "league": "college-football", "abbr": "ASU", "espn_id": "9", "color": [200, 0, 25], "priority": 0, "mode": "takeover", "party_every_min": 8, "enabled": true, "auto_add": true, "until": "2026-12-22"},

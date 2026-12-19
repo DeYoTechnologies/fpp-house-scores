@@ -57,6 +57,43 @@ DEFAULT_TEAMS = [
 ]
 
 
+# Neutral games to keep an eye on (Taylor, Dec 19): every College Football Playoff game gets a short score break
+# between songs about every 5 minutes, at halftime, and its final score for 2 hours afterwards. No celebrations,
+# no rooting. Games of takeover teams (Utah, the test team) are left to their own takeover.
+DEFAULT_WATCH = [
+    {"key": "cfp", "league": "college-football", "match": "College Football Playoff", "every_min": 5,
+     "final_every_min": 10, "final_hold_min": 120, "exclude": [], "enabled": True},
+]
+
+
+def watch_games(spec, skip_ids=(), now=None):
+    """Games of the day whose ESPN note matches spec['match'], each as a Game seen from the AWAY team
+    (top row of the scoreboard = away, bottom = home)."""
+    now = now or datetime.now()
+    lg = make_team({"key": spec["key"], "league": spec["league"], "abbr": "X", "espn_id": "0", "mode": "watch"})
+    days = [now] + ([now - timedelta(days=1)] if now.hour < 4 else [])     # late games past midnight
+    out, seen = [], set()
+    for day in days:
+        for ev in fetch(lg, day).get("events", []):
+            comp = ev.get("competitions", [{}])[0]
+            notes = " ".join(n.get("headline", "") for n in comp.get("notes", []))
+            if spec["match"].lower() not in notes.lower() or ev.get("id") in seen:
+                continue
+            comps = comp.get("competitors", [])
+            ids = [str(c.get("id") or c.get("team", {}).get("id") or "") for c in comps]
+            abbrs = [c.get("team", {}).get("abbreviation", "") for c in comps]
+            if len(comps) != 2 or "" in ids or set(ids) & set(skip_ids) or set(abbrs) & set(spec.get("exclude", [])):
+                continue
+            away = next((c for c in comps if c.get("homeAway") == "away"), comps[0])
+            at = away.get("team", {})
+            team = make_team({"key": f"{spec['key']}_{ev['id']}", "league": spec["league"], "abbr": at.get("abbreviation", "AWAY"),
+                              "espn_id": str(away.get("id") or at.get("id")), "mode": "watch",
+                              "color": list(hex_to_led(at.get("color", ""), (220, 220, 220)))})
+            seen.add(ev.get("id"))
+            out.append(Game(ev, team))
+    return out
+
+
 def make_team(d):
     """Settings entry -> full team dict (league info merged in)."""
     lg = LEAGUES[d["league"]]
