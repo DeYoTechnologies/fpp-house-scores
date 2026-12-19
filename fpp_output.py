@@ -274,7 +274,8 @@ class FppOutput:
             cur = self._req("GET", "/api/playlist/" + urllib.parse.quote(name))
             if isinstance(cur, dict) and not cur.get("mainPlaylist") and cur.get("leadOut"):
                 have = cur["leadOut"][0]
-                if all(str(have.get(k)) == str(v) for k, v in entry.items() if k in ("type", "duration", "sequenceName")):
+                if all(str(have.get(k)) == str(v) for k, v in entry.items()
+                       if k in ("type", "duration", "sequenceName", "mediaName")):
                     return False
         except urllib.error.HTTPError:
             pass
@@ -283,7 +284,8 @@ class FppOutput:
                 "playlistInfo": {"total_duration": entry.get("duration", 0), "total_items": 1}}
         self._req("POST", "/api/playlist/" + urllib.parse.quote(name), body)
         self._playlists = (0, set())
-        self.log(f"playlist '{name}' -> {entry.get('sequenceName') or str(entry.get('duration')) + ' s pause'}")
+        what = entry.get('sequenceName') or str(entry.get('duration')) + ' s pause'
+        self.log(f"playlist '{name}' -> {what}" + (f" + {entry['mediaName']}" if entry.get("mediaName") else ""))
         return True
 
     def ensure_break_playlist(self, seconds):
@@ -304,10 +306,14 @@ class FppOutput:
         """'Sports - <key>' playlists from cfg['celebrations'] = {key: 'Some Seq.fseq'}; game-day loops
         (<team>_gameday) also get a '_b' twin so back-to-back loop items have different names."""
         for key, fseq in self.celebrations.items():
-            for k in ([key, key + "_b"] if key.endswith("_gameday") else [key]):
+            # a celebration with sound: {"seq": "X.fseq", "media": "Song.mp3"} -> a sequence+media item
+            entry = {"type": "both", "sequenceName": fseq["seq"], "mediaName": fseq["media"]} \
+                if isinstance(fseq, dict) and fseq.get("media") else \
+                {"type": "sequence", "sequenceName": fseq["seq"] if isinstance(fseq, dict) else fseq}
+            twins = key.endswith(("_gameday", "_pregame", "_bridge"))   # loop items get a "_b" twin
+            for k in ([key, key + "_b"] if twins else [key]):
                 try:
-                    self._ensure_playlist(self.prefix + k, {"type": "sequence", "sequenceName": fseq},
-                                          "House Scores celebration")
+                    self._ensure_playlist(self.prefix + k, dict(entry), "House Scores celebration")
                 except Exception as e:
                     self.log(f"could not write playlist '{self.prefix + k}': {e}")
         self._playlists = (0, set())
@@ -332,6 +338,8 @@ class FppOutput:
     def wait_celebration(self, name, limit=180):
         """Wait while the celebration's sequence plays (FPP reports the playing sequence, not the inserted playlist)."""
         fseq = self.celebrations.get(name[len(self.prefix):]) or self.playlist_seq(name) or ""
+        if isinstance(fseq, dict):
+            fseq = fseq.get("seq", "")
         t0, seen = time.time(), False
         time.sleep(1.0)
         while time.time() - t0 < limit:

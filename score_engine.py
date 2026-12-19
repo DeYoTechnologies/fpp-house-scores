@@ -46,7 +46,7 @@ DEFAULT_TEAMS = [
     {"key": "utah_fb",  "league": "college-football",        "abbr": "UTAH", "espn_id": "254",   "color": [255, 16, 16],  "priority": 1, "mode": "takeover", "party_every_min": 8,  "enabled": True},
     # takeover test before Utah's Dec 30 game: ASU vs Washington, Tue Dec 22 8:30 PM ET. Added to saved settings
     # automatically; skipped after "until" and removed from settings once a plugin update drops it
-    {"key": "asu_fb",   "league": "college-football",        "abbr": "ASU",  "espn_id": "9",     "color": [200, 0, 25],   "priority": 0, "mode": "takeover", "party_every_min": 8,  "enabled": True, "auto_add": True, "until": "2026-12-22"},
+    {"key": "asu_fb",   "league": "college-football",        "abbr": "ASU",  "espn_id": "9",     "color": [200, 0, 25],   "priority": 0, "mode": "takeover", "party_every_min": 8,  "enabled": True, "auto_add": True, "until": "2026-12-23"},
     {"key": "bills",    "league": "nfl",                     "abbr": "BUF",  "espn_id": "2",     "color": [0, 70, 255],   "priority": 2, "mode": "periods",  "celebrate": ["TD"], "party_every_min": 12, "enabled": True},
     {"key": "uk_mbb",   "league": "mens-college-basketball", "abbr": "UK",   "espn_id": "96",    "color": [32, 96, 255],  "priority": 3, "mode": "breaks",   "party_every_min": 8,  "enabled": True},
     {"key": "usu_mbb",  "league": "mens-college-basketball", "abbr": "USU",  "espn_id": "328",   "color": [90, 160, 255], "priority": 4, "mode": "breaks",   "party_every_min": 8,  "enabled": True},
@@ -232,6 +232,13 @@ class Game:
         sit = comp.get("situation") or {}
         if "possession" in sit:
             self.possession_us = str(sit["possession"]) == team["espn_id"]
+
+    def start_ts(self):
+        """Scheduled start as epoch seconds (None if ESPN gave no usable date)."""
+        try:
+            return datetime.fromisoformat(self.start.replace("Z", "+00:00")).timestamp()
+        except (ValueError, TypeError):
+            return None
 
     def hours_since_start(self):
         try:
@@ -498,6 +505,7 @@ def run_live(output, record_dir=None, teams=None, status_cb=None, log=print, dir
             continue
         any_live = False
         soon = False
+        wake = 600.0
         for t, ev, g in games:
             show.feed(t, g)
             if record_dir:
@@ -506,7 +514,12 @@ def run_live(output, record_dir=None, teams=None, status_cb=None, log=print, dir
                     f.write(json.dumps({"t": time.time(), "team": t["key"], "event": ev}) + "\n")
             any_live |= g.state == "in"
             if g.state == "pre" and start_utc(g):
-                soon |= (start_utc(g) - datetime.now(timezone.utc)) < timedelta(minutes=30)
+                left = (start_utc(g) - datetime.now(timezone.utc)).total_seconds()
+                soon |= left < 45 * 60                      # pregame countdowns start at T-30
+                if left > 45 * 60:
+                    wake = min(wake, left - 45 * 60)            # wake up in time for it
+                elif left < 2 * 60:
+                    wake = min(wake, 15.0)                      # past the scheduled kickoff: catch "in progress" fast
         if not any_live:
             try:
                 output.idle()
@@ -514,7 +527,7 @@ def run_live(output, record_dir=None, teams=None, status_cb=None, log=print, dir
                 log(f"idle failed: {e}")
         if status_cb:
             status_cb(games, any_live)
-        time.sleep(15 if any_live else 60 if soon else 600)
+        time.sleep(15 if any_live else min(wake, 30.0) if soon else max(15.0, wake))
 
 
 def run_replay(path, output, speed=20.0, quiet_wait=False, teams=None):

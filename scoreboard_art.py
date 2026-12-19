@@ -118,3 +118,81 @@ def frame(g):
     else:
         icon(px, BASKETBALL, (W - 7) // 2, 31, BBALL)
     return px
+
+
+# ------------------------------------------------------------------ pregame countdown (Utah takeover, T-30 min)
+def _blank():
+    return [[OFF] * W for _ in range(H)]
+
+
+def _dim(c, k):
+    return tuple(int(round(v * k)) for v in c)
+
+
+def _big(px, s, y, color, scale=2):
+    """F7 digits drawn at 2x (14 px tall)."""
+    w = sum(len(F7[c][0]) * scale for c in s) + scale * (len(s) - 1)
+    x = (W - w) // 2
+    for ch in s:
+        g = F7[ch]
+        for dy, row in enumerate(g):
+            for dx, b in enumerate(row):
+                if b == "#":
+                    for sy in range(scale):
+                        for sx in range(scale):
+                            yy, xx = y + dy * scale + sy, x + dx * scale + sx
+                            if 0 <= xx < W and 0 <= yy < H:
+                                px[yy][xx] = color
+        x += len(g[0]) * scale + scale
+
+
+def _clock(px, secs, y, color):
+    """MM:SS in F7 digits with a 2-dot colon."""
+    m, s = divmod(int(secs), 60)
+    a, b = f"{m}", f"{s:02d}"
+    w = text_w(a, F7) + 4 + text_w(b, F7)
+    x = (W - w) // 2
+    put_text(px, a, x, y, color, F7)
+    x += text_w(a, F7) + 1
+    px[y + 2][x] = color; px[y + 4][x] = color
+    put_text(px, b, x + 3, y, color, F7)
+
+
+def _border(px, frac, color):
+    """Border around the window that drains clockwise from the top-left as frac goes 1 -> 0."""
+    path = [(x, 0) for x in range(W)] + [(W - 1, y) for y in range(1, H)] + \
+           [(x, H - 1) for x in range(W - 2, -1, -1)] + [(0, y) for y in range(H - 2, 0, -1)]
+    n = int(round(len(path) * max(0.0, min(1.0, frac))))
+    for x, y in path[len(path) - n:]:
+        px[y][x] = color
+
+
+def countdown_frame(secs_left, team_color, us_abbr, them_abbr, them_color, t=0.0):
+    """Window during the pregame: secs_left until the SCHEDULED kickoff; t = wall-clock seconds (for blinking).
+    secs_left <= 0: held 'KICKOFF' look until ESPN says the game is on (then the live scoreboard takes over)."""
+    px = _blank()
+    tc = text_color(team_color)
+    if secs_left > 60:
+        put_text(px, us_abbr, (W - text_w(us_abbr, F5)) // 2, 2, tc, F5)
+        vs = f"VS {them_abbr}"
+        put_text(px, vs, (W - text_w(vs, F5)) // 2, 9, _dim(text_color(them_color), 0.8), F5)
+        put_text(px, "KICKOFF", (W - text_w("KICKOFF", F5)) // 2, 17, GOLD, F5)
+        _clock(px, secs_left, 24, WHITE)
+        mins = min(30, int((secs_left + 59) // 60))     # a red bar: one pixel per minute left
+        for x in range(3, 3 + mins):
+            px[34][x] = _dim(tc, 0.7)
+    elif secs_left > 10:
+        put_text(px, "KICKOFF", (W - text_w("KICKOFF", F5)) // 2, 3, GOLD, F5)
+        _big(px, str(int(secs_left)), 13, tc)
+        put_text(px, "GO UTES" if us_abbr == "UTAH" else f"GO {us_abbr}", (W - text_w("GO UTES" if us_abbr == "UTAH" else f"GO {us_abbr}", F5)) // 2, 31, WHITE, F5)
+    elif secs_left > 0:
+        n = int(secs_left) + (1 if secs_left % 1 else 0)          # 10 .. 1
+        _border(px, secs_left - (n - 1), tc)
+        _big(px, str(n), 12, WHITE)
+    else:
+        on = int(t * 2) % 2 == 0                                 # 'KICKOFF' blinks twice a second
+        put_text(px, "KICKOFF", (W - text_w("KICKOFF", F5)) // 2, 8, tc if on else WHITE, F5)
+        icon(px, FOOTBALL, (W - len(FOOTBALL[0])) // 2, 17, BALL)
+        go = "GO UTES" if us_abbr == "UTAH" else f"GO {us_abbr}"
+        put_text(px, go, (W - text_w(go, F5)) // 2, 26, WHITE if on else tc, F5)
+    return px

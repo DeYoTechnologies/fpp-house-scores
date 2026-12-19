@@ -14,6 +14,17 @@ Actions
   gameday      "Sports - <team>_gameday" / "_gameday_b": the takeover loop item (house only; the plugin keeps the
                live score on the window the whole time).
 
+  pregame      "Sports - <team>_pregame/_bridge/_final10/_kickoff" + "Sports - pad<n>": a takeover team's countdown
+               (see Pregame below).
+
+Pregame (takeover teams that have the four pregame playlists, e.g. Utah)
+  From the first item boundary after kickoff - pregame_min (default 30): the 30 s pregame loop (its _b twin
+  alternating), then 10 s "bridge" items and a short dark "pad" pause chosen so the 10 s final-countdown sequence
+  starts exactly 10 s before the SCHEDULED kickoff (ESPN's start time), then the kickoff burst (with the fight song)
+  at 0:00, then the game-day loop. The window counts down to the scheduled kickoff (drawn here, exact to the second;
+  locked to the house during the last 10 s), then holds KICKOFF until ESPN says the game is on, then the live
+  scoreboard. Nothing else is inserted during the countdown; other teams' score breaks wait / are skipped.
+
 Modes (team "mode" in settings)
   takeover     from the first song boundary after kickoff to the final, the house plays the team's game-day loop
                instead of the show (halftime too); touchdowns -> window flash at once + the TD celebration after the
@@ -42,7 +53,9 @@ MODE_EVENTS = {     # which detected events earn a moment between songs, per mod
     "breaks":   {"RUN", "TAKE_LEAD", "HALFTIME", "GAME_START", "GOAL", "TD"},
     "periods":  {"END_PERIOD", "HALFTIME"},
 }
-TAKEOVER_FLASH = {"TD", "FG", "SAFETY_OR_2PT"}     # window flash right away during a takeover (loop keeps running)
+TAKEOVER_FLASH = {"TD", "FG", "SAFETY_OR_2PT"}
+PREGAME_DUR = {"pregame": 30.0, "bridge": 10.0, "final10": 10.0, "kickoff": 41.0}   # seconds per pregame item
+PAD_MAX = 10                                         # "Sports - pad1" .. "pad10": dark pauses before the last 10 s     # window flash right away during a takeover (loop keeps running)
 
 
 class Director:
@@ -64,7 +77,10 @@ class Director:
         self.watch = {}            # event id -> {"game", "final_at", "half_shown", "final_shown"} (neutral games)
         self.watch_spec = {}
         self.last_watch = 0
+        self.pregames = {}         # team key -> {"team", "game", "k" (scheduled kickoff, epoch s), "phase"}
         self.out.ensure_break_playlist(BREAK_SECONDS)
+        for n in range(1, PAD_MAX + 1):      # lights-out pads before the final 10 s
+            self.out._ensure_playlist(f"{self.prefix}pad{n}", {"type": "pause", "duration": n}, "House Scores pregame pad")
         for n in (1, 2, 3):        # watch breaks: 6 s per game shown
             for tw in ("", "_b"):
                 self.out._ensure_playlist(f"{self.prefix}watch{n}{tw}",
@@ -75,6 +91,37 @@ class Director:
         n = f"{self.prefix}{team.get('seq', team['key'])}_gameday"
         return n if n in self.out.playlists() else None
 
+    def pregame_name(self, team, part):
+        n = f"{self.prefix}{team.get('seq', team['key'])}_{part}"
+        return n if n in self.out.playlists() else None
+
+    def has_pregame(self, team):
+        return all(self.pregame_name(team, p) for p in ("pregame", "final10", "kickoff"))
+
+    def owners(self):
+        """Teams that own the house right now (a takeover game, or a countdown before one)."""
+        return set(self.takeovers) | set(self.pregames)
+
+    def pregame_update(self, team, game):
+        """Called with every poll of a takeover team's game."""
+        key, now = team["key"], time.time()
+        k = game.start_ts()
+        p = self.pregames.get(key)
+        if p:
+            p["game"] = game
+            if k and p["phase"] == "count":
+                p["k"] = k                               # ESPN moved the kickoff: count to the new time
+            if game.state == "post" or now > p["k"] + 3 * 3600 or (p["phase"] == "kicked" and game.state == "in"):
+                self.pregames.pop(key, None)             # the takeover (or nothing) owns the house now
+            return
+        if game.state != "pre" or not k or not self.has_pregame(team):
+            return
+        lead = 60 * float(team.get("pregame_min", 30))
+        if k - lead <= now < k + 20 * 60:
+            self.pregames[key] = {"team": team, "game": game, "k": k, "phase": "count"}
+            self.log(f"{key}: kickoff {time.strftime('%H:%M', time.localtime(k))} - pregame countdown starts after "
+                     f"the current item")
+
     def handle(self, team, game, events):
         mode = team.get("mode", "breaks")
         names = [e[0] for e in events]
@@ -82,6 +129,8 @@ class Director:
         with self.lock:
             if mode == "takeover" and not self.gameday_name(team):
                 mode = "breaks"                          # no game-day loop built for this team yet
+            if mode == "takeover":
+                self.pregame_update(team, game)
             if game.state == "in" and mode == "takeover":
                 if key not in self.takeovers:
                     self.log(f"{key}: game on - takeover starts after the current song")
@@ -135,8 +184,8 @@ class Director:
                     del self.watch[k]
 
     def watch_due(self):
-        if self.takeovers or not self.watch:
-            return None                                  # a takeover game owns the house
+        if self.owners() or not self.watch:
+            return None                                  # a takeover game (or its countdown) owns the house
         now, spec = time.time(), self.watch_spec
         ws = sorted(self.watch.values(), key=lambda w: (w["game"].state != "in", w["game"].start))
         live = [w for w in ws if w["game"].state == "in"]
@@ -158,7 +207,7 @@ class Director:
         if has_seq:
             act = {"kind": "celebration", "name": self.prefix + seq, "team": team, "game": game, "event": event}
         else:
-            if self.takeovers and team["key"] not in self.takeovers:
+            if self.owners() and team["key"] not in self.owners():
                 self.log(f"skipping {team['key']} {event} score break - another team has the house")
                 return
             if event == "TD" and team["key"] in self.takeovers:
@@ -186,6 +235,9 @@ class Director:
                 "playing": fmt(self.current), "pending": fmt(self.pending),
                 "queue": [fmt(a) for a in self.queue], "takeover": sorted(self.takeovers),
                 "parties": sorted(self.parties), "last_insert": getattr(self, "last_insert", ""),
+                "pregame": [f"{k} kickoff {time.strftime('%H:%M', time.localtime(p['k']))} "
+                            + (f"in {int(max(0, p['k'] - time.time()) // 60)}:{int(max(0, p['k'] - time.time()) % 60):02d}"
+                               if p["phase"] == "count" else "- KICKOFF played") for k, p in self.pregames.items()],
                 "test": getattr(self, "test_running", ""),
                 "watch": [w["game"].team["abbr"] + f" {w['game'].us_score}-{w['game'].them_score} " + w["game"].them_abbr
                           + f" ({w['game'].detail})" for w in self.watch.values()],
@@ -198,7 +250,7 @@ class Director:
             except Exception as e:
                 self.error(f"director: {e!r}")
                 time.sleep(2)
-            time.sleep(1.0)
+            time.sleep(0.25 if self.pregames else 1.0)
 
     def takeover_game(self):
         if not self.takeovers:
@@ -237,22 +289,26 @@ class Director:
                 act, self.pending = self.pending, None
                 self.error(f"FPP never played {act['name']} - sending it again")
                 act["tries"] = act.get("tries", 0) + 1
-                if act["kind"] != "gameday" and act["tries"] < 3:
+                if act["kind"] not in ("gameday", "pregame") and act["tries"] < 3:
                     self.queue.insert(0, act)
+                self.unkick(act)
             if self.pending and not playing and now - self.pending["sent"] > 1.5 and now - self.idle_since > 1.0:
                 act, self.pending = self.pending, None   # FPP stopped (e.g. the schedule ended) before it played
                 act["tries"] = act.get("tries", 0) + 1
-                if act["kind"] != "gameday" and act["tries"] < 3:
+                self.unkick(act)
+                if act["kind"] not in ("gameday", "pregame") and act["tries"] < 3:
                     self.queue.insert(0, act)            # a TD / party still plays - it is started next
                     self.log(f"FPP stopped before {act['name']} played - starting it again")
                 else:
                     self.log(f"FPP stopped before {act['name']} played - dropping it")
             if self.current:
                 self.during_action(self.current)
+            elif playing and name in self.cfg.get("fallback_playlists", []) and self.owner_game():
+                self.draw_owner_window()                 # the fallback loop: same window as our game-day items
 
             # ---- may we hand FPP something?
             night = self.out.house_hours_now()
-            takeover_night = (bool(self.takeovers or self.parties) and night and now - self.show_seen < SHOW_SEEN_S) \
+            takeover_night = (bool(self.takeovers or self.parties or self.pregames) and night and now - self.show_seen < SHOW_SEEN_S) \
                 or (getattr(self, "test_mode", False) and bool(self.queue or self.takeovers or self.parties))
             if not playing and not takeover_night:
                 if self.parties and not night:
@@ -272,8 +328,59 @@ class Director:
             if act:
                 self.send(act)
 
-    def next_action(self, new_show_item):
+    def owner_game(self):
+        """The game that owns the house (takeover, or the countdown / post-kickoff wait before one)."""
         tg = self.takeover_game()
+        if tg:
+            return tg
+        if self.pregames:
+            return sorted((p["game"] for p in self.pregames.values()), key=lambda g: g.team.get("priority", 50))[0]
+        return None
+
+    def current_ends(self):
+        """When the item playing now ends (epoch s): ours from its known length, the show's from FPP's status."""
+        now, cur = time.time(), self.current
+        if cur and cur.get("dur") and cur.get("t0"):
+            return cur["t0"] + cur["dur"]
+        st = self.status or {}
+        if st.get("status_name") != "playing":
+            return now
+        try:
+            return now + float(st.get("seconds_remaining", 0))
+        except (TypeError, ValueError):
+            return now
+
+    def pregame_step(self):
+        """Next countdown item so that the final 10 s sequence starts exactly 10 s before the scheduled kickoff."""
+        for key, p in sorted(self.pregames.items(), key=lambda kv: kv[1]["team"].get("priority", 50)):
+            if p["phase"] != "count":
+                continue
+            team, cur = p["team"], self.current
+            r = p["k"] - self.current_ends()             # seconds from the end of what plays now to kickoff
+            if r >= 10 + PREGAME_DUR["pregame"]:
+                part, dur = "pregame", PREGAME_DUR["pregame"]
+            elif r >= 10 + PREGAME_DUR["bridge"] + 0.5 and self.pregame_name(team, "bridge"):
+                part, dur = "bridge", PREGAME_DUR["bridge"]
+            elif r >= 10.5:
+                n = max(1, min(PAD_MAX, int(round(r - 10))))
+                return {"kind": "pregame", "name": f"{self.prefix}pad{n}", "team": team, "game": p["game"],
+                        "event": f"PAD{n}", "dur": float(n), "part": "pad"}
+            elif r >= 3:
+                part, dur = "final10", PREGAME_DUR["final10"]
+            else:
+                part, dur = "kickoff", PREGAME_DUR["kickoff"]
+            name = self.pregame_name(team, part)
+            if part in ("pregame", "bridge") and cur and cur["name"] == name:
+                name += "_b"                             # twins: back-to-back items need different names
+            return {"kind": "pregame", "name": name, "team": team, "game": p["game"], "event": part.upper(),
+                    "dur": dur, "part": part}
+        return None
+
+    def next_action(self, new_show_item):
+        step = self.pregame_step()
+        if step:
+            return step                                  # the countdown waits for nothing (moments queue up)
+        tg = self.owner_game()
         cur = self.current
         for i, a in enumerate(self.queue):               # queued moments first (never the same name twice in a row)
             if not cur or a["name"] != cur["name"]:
@@ -306,14 +413,25 @@ class Director:
         try:
             self.out._req("POST", "/api/command", cmd)
         except Exception as e:                       # not handed over: keep it queued and try again shortly
-            if act["kind"] != "gameday":
+            if act["kind"] not in ("gameday", "pregame"):     # pregame steps are recomputed every tick
                 self.queue.insert(0, act)
             self.error(f"insert {act['name']} failed: {e!r}")
             return
         act["sent"], act["items_seen"] = time.time(), 0
+        cur = self.current
+        if not idle and cur and cur.get("dur") and cur.get("t0"):
+            act["expect_t0"] = cur["t0"] + cur["dur"]     # chained after one of ours: starts exactly when it ends
         self.pending = act
         self.last_insert = f"{time.strftime('%H:%M:%S')} {act['name']}"
-        if act["kind"] != "gameday" or not self.current or self.current["kind"] != "gameday":
+        if act["kind"] == "pregame" and act["part"] == "kickoff":
+            p = self.pregames.get(act["team"]["key"])
+            if p:
+                p["phase"] = "kicked"
+        if act["kind"] == "pregame":
+            p = self.pregames.get(act["team"]["key"])
+            left = p["k"] - self.current_ends() if p else 0
+            self.log(f"pregame: {act['name']} after the current item ({left:.1f} s from its end to kickoff)")
+        elif act["kind"] != "gameday" or not self.current or self.current["kind"] != "gameday":
             how = "start now (FPP idle)" if idle else "insert after current"
             self.log(f"{how}: {act['name']} ({act['team']['key']} {act['event']})")
 
@@ -330,10 +448,51 @@ class Director:
                 break                                    # one team per slot; others take the next turn
 
     # ------------------------------------------------------------------ what the window does
+    def unkick(self, act):
+        """A kickoff that FPP never played: count again (the next step will be the kickoff right away)."""
+        if act.get("part") == "kickoff":
+            p = self.pregames.get(act["team"]["key"])
+            if p:
+                p["phase"] = "count"
+
+    def countdown_px(self, p, final10=None):
+        g = p["game"]
+        k = final10["t0"] + 10.0 if final10 else p["k"]     # last 10 s: locked to the house, not the clock
+        now = time.time()
+        left = k - now if p["phase"] == "count" or final10 else min(-1.0, k - now)
+        return sa.countdown_frame(left, g.team["color"], g.team["abbr"], g.them_abbr, g.them_color, t=now)
+
+    def owner_px(self):
+        """Window for the team that owns the house: countdown / KICKOFF hold / live score (+ a scoring flash)."""
+        g = self.owner_game()
+        p = self.pregames.get(g.team["key"]) if g else None
+        if p and p["game"].state == "pre":
+            return self.countdown_px(p)
+        if self.flash:
+            frames, t0 = self.flash
+            t = 0.0
+            for f, hold in frames:
+                if time.time() - t0 < t + hold:
+                    return f
+                t += hold
+            self.flash = None
+        return sa.frame(g)
+
+    def draw_owner_window(self):
+        px = self.owner_px()
+        if px != getattr(self, "_owner_shown", None) or not self.out.overlay_on:
+            self.out.push_frame(px)
+            self.out.last_score_t = time.time()
+            self._owner_shown = px
+
     def start_action(self, a):
-        if a["kind"] != "gameday":
+        if a["kind"] == "pregame":
+            self.log(f"pregame playing: {a['name']}")
+        elif a["kind"] != "gameday":
             self.log(f"playing {a['kind']}: {a['team']['key']} {a['event']}")
         a["t0"] = time.time()
+        if a.get("expect_t0") and abs(a["t0"] - a["expect_t0"]) < 1.0:
+            a["t0"] = a["expect_t0"]                     # we noticed it a tick late; FPP started it on the boundary
         a["shown"] = None
         if a["kind"] == BREAK:
             a["frames"] = [] if a["event"] in ("SCORE", "FINAL", "WATCH") else window_celebration(a["game"], a["event"])
@@ -357,19 +516,16 @@ class Director:
                     self.out.set_state(DISABLED)
                 return
             px = sa.frame(a["game"])                     # win party: the real FINAL score, then the party's own window
+        elif a["kind"] == "pregame":
+            p = self.pregames.get(a["team"]["key"])
+            if p and a.get("part") == "final10":
+                px = self.countdown_px(p, final10=a)
+            elif p and p["game"].state == "pre":
+                px = self.countdown_px(p)
+            else:
+                px = sa.frame(a["game"] if not p else p["game"])
         elif a["kind"] == "gameday":
-            g = self.takeover_game() or a["game"]
-            if self.flash:
-                frames, t0 = self.flash
-                t = 0.0
-                for f, hold in frames:
-                    if time.time() - t0 < t + hold:
-                        px = f
-                        break
-                    t += hold
-                if px is None:
-                    self.flash = None
-            px = px or sa.frame(g)
+            px = self.owner_px() if self.owner_game() else sa.frame(a["game"])
         elif a.get("watch"):                             # playoff scores: each game WATCH_PER_GAME seconds
             i = min(int(el // WATCH_PER_GAME), len(a["watch"]) - 1)
             px = sa.frame(a["watch"][i]["game"])
