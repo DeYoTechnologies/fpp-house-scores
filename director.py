@@ -258,6 +258,7 @@ class Director:
         return sorted(self.takeovers.values(), key=lambda g: g.team.get("priority", 50))[0]
 
     def tick(self):
+        self.out.playlists()          # cached; (re)writes the celebration/pregame playlists every 10 min
         st = self.out._req("GET", "/api/fppd/status")
         if not isinstance(st, dict):
             return
