@@ -368,10 +368,30 @@ class FppOutput:
 WORDS = {"TD": "TD", "FG": "FG", "WIN": "WIN", "RUN": "RUN", "TAKE_LEAD": "LEAD", "SAFETY_OR_2PT": "+2",
          "SCORE": "PTS", "GAME_START": "GO", "HALFTIME": "HALF", "END_PERIOD": "END"}
 
+def _big5(px, s, y, color):
+    """F5 text at 2x (10 px tall), centered."""
+    tmp = [[sa.OFF] * 40 for _ in range(5)]
+    sa.put_text(tmp, s, 0, 0, color, sa.F5)
+    w = sa.text_w(s, sa.F5) * 2
+    x0 = (sa.W - w) // 2
+    for yy in range(5):
+        for xx in range(40):
+            if tmp[yy][xx] != sa.OFF:
+                for dx in (0, 1):
+                    for dy in (0, 1):
+                        X, Y = x0 + xx * 2 + dx, y + yy * 2 + dy
+                        if 0 <= X < sa.W and 0 <= Y < sa.H:
+                            px[Y][X] = tmp[yy][xx]
+
+
 def window_celebration(game, event):
-    """~4 s: team-color border pulses (2 per second, under the 3/s strobe limit) around a big word,
-    then the new score. Returns [(frame, seconds)]."""
+    """~4 s: team-color border pulses (2 per second, under the 3/s strobe limit) around a big word (WIN, TD...),
+    the score (that team's first) and WHO it is for, big at the bottom (Taylor, Dec 20: with several teams on one
+    night a bare 'WIN 105-74' didn't say who won). Returns [(frame, seconds)]."""
     tc = game.team["color"]
+    name = game.team["abbr"][:5]
+    if sa.text_w(name, sa.F5) * 2 > sa.W - 4:          # too wide at 2x (5-letter abbr): first 4 letters
+        name = name[:4]
     word = WORDS.get(event, "")
     frames = []
     for i in range(6 if event in ("TD", "WIN") else 3):
@@ -384,18 +404,9 @@ def window_celebration(game, event):
             for x in (0, 1, sa.W - 2, sa.W - 1):
                 px[y][x] = tc if on else sa.OFF
         if word:
-            w = sa.text_w(word, sa.F5) * 2 + 1
-            tmp = [[sa.OFF] * 40 for _ in range(10)]
-            sa.put_text(tmp, word, 0, 0, tc if not on else sa.GOLD, sa.F5)
-            for yy in range(5):
-                for xx in range(min(20, len(tmp[0]))):
-                    if tmp[yy][xx] != sa.OFF:
-                        for dx in (0, 1):
-                            for dy in (0, 1):
-                                X, Y = (sa.W - w) // 2 + xx * 2 + dx, 9 + yy * 2 + dy
-                                if 0 <= X < sa.W:
-                                    px[Y][X] = tmp[yy][xx]
+            _big5(px, word, 4, sa.text_color(tc) if not on else sa.GOLD)
             pts = f"{game.us_score}-{game.them_score}"
-            sa.put_text(px, pts, (sa.W - sa.text_w(pts, sa.F5)) // 2, 24, sa.WHITE, sa.F5)
+            sa.put_text(px, pts, (sa.W - sa.text_w(pts, sa.F5)) // 2, 17, sa.WHITE, sa.F5)
+            _big5(px, name, 25, sa.text_color(tc))
         frames.append((px, 0.5))
     return frames
