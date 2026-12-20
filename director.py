@@ -213,8 +213,9 @@ class Director:
             if event == "TD" and team["key"] in self.takeovers:
                 return                                   # the window flash already showed it
             act = {"kind": BREAK, "name": self.prefix + BREAK, "team": team, "game": game, "event": event}
-        if any(a["team"]["key"] == team["key"] and a["event"] == event for a in self.queue):
-            return
+        same = lambda a: a and a["team"]["key"] == team["key"] and a["event"] == event and a["kind"] == act["kind"]
+        if any(same(a) for a in self.queue) or same(self.pending) or same(self.current):
+            return                                       # already queued, handed to FPP or playing (UK WIN went in twice)
         self.queue.append(act)
         self.log(f"queued {act['kind']} for {team['key']} {event} (plays after the current item)")
 
