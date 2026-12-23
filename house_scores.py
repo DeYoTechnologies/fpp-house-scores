@@ -157,15 +157,19 @@ def main():
     out = FppOutput(cfg, log=log)
     out.setup()                     # find / add the overlay model that covers the whole window
     director = Director(out, cfg, log)
+    if director.muted:
+        log("ALL SCORES OFF (status page switch) - the show plays with no interruptions")
     threading.Thread(target=director.run, daemon=True).start()
     def refresh_status():                           # status page's Director panel, every 5 s
         while True:
             time.sleep(5)
             try:
+                c = load_cfg()                              # status page switches
+                director.set_muted(not c.get("scores_on", True))
+                director.set_takeover_off(c.get("takeover_off", []))
                 with _status_lock:
                     with open(STATUS) as f:
                         st = json.load(f)
-                director.set_takeover_off(load_cfg().get("takeover_off", []))   # status page toggle
                 st["director"] = director.state()
                 _write_json_atomic(STATUS, st)
             except Exception:
@@ -304,6 +308,9 @@ def watch_test_requests(director):
             with open(TEST_REQ) as f:
                 req = json.load(f)
             os.remove(TEST_REQ)
+            if director.muted:
+                log("test request ignored - scores are switched off")
+                continue
             if getattr(director, "test_running", ""):
                 log("test request ignored - a test is already running")
                 continue

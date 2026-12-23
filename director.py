@@ -80,6 +80,7 @@ class Director:
         self.watch_spec = {}
         self.last_watch = 0
         self.pregames = {}         # team key -> {"team", "game", "k" (scheduled kickoff, epoch s), "phase"}
+        self.muted = not cfg.get("scores_on", True)      # master switch on the status page: nothing sports at all
         self.takeover_off = set(cfg.get("takeover_off", []))   # takeover teams switched off on the status page
         self.out.ensure_break_playlist(BREAK_SECONDS)
         for n in range(1, PAD_MAX + 1):      # lights-out pads before the final 10 s
@@ -93,6 +94,22 @@ class Director:
     def gameday_name(self, team):
         n = f"{self.prefix}{team.get('seq', team['key'])}_gameday"
         return n if n in self.out.playlists() else None
+
+    def set_muted(self, muted):
+        """Master switch (read every 5 s). OFF: no score, celebration, countdown, takeover or test ever goes to FPP and
+        the window overlay is never touched. Games are still followed, so nothing piles up for when it goes ON."""
+        with self.lock:
+            if muted == self.muted:
+                return
+            self.muted = muted
+            self.log("ALL SCORES OFF - the show plays with no interruptions" if muted else "scores ON")
+            if muted:
+                self.forget_all()
+
+    def forget_all(self):
+        self.queue, self.pending, self.current, self.flash = [], None, None, None
+        for d in (self.live, self.takeovers, self.pregames, self.parties, self.watch):
+            d.clear()
 
     def set_takeover_off(self, keys):
         """Status page toggle (read every 5 s): a takeover team switched off plays like a 'periods' team -
@@ -152,6 +169,8 @@ class Director:
         names = [e[0] for e in events]
         key = team["key"]
         with self.lock:
+            if self.muted:
+                return
             extra = set()
             if mode == "takeover" and team["key"] in self.takeover_off:
                 mode, extra = "periods", {"TD"}          # switched off on the status page: TDs still celebrate
@@ -193,6 +212,8 @@ class Director:
         right away at halftime and at the final, and finals stay in the rotation for `final_hold_min`."""
         now = time.time()
         with self.lock:
+            if self.muted:
+                return
             self.watch_spec = spec
             for g in games:
                 if g.state not in ("in", "post"):
@@ -244,7 +265,7 @@ class Director:
         self.queue = keep
 
     def add_moment(self, team, game, event):
-        if game.state not in ("in", "post"):
+        if self.muted or game.state not in ("in", "post"):
             return                                       # not started / postponed: never interrupt the show
         seq = f"{team.get('seq', team['key'])}_{EVENT_SEQ[event]}" if event in EVENT_SEQ else None
         has_seq = seq and self.prefix + seq in self.out.playlists()
@@ -275,7 +296,7 @@ class Director:
         st = self.status or {}
         cp = st.get("current_playlist") or {}
         fmt = lambda a: a and f"{a['name']} ({a['team']['key']} {a['event']})"
-        return {"fpp": st.get("status_name", "?"), "playlist": cp.get("playlist", ""),
+        return {"scores_on": not self.muted, "fpp": st.get("status_name", "?"), "playlist": cp.get("playlist", ""),
                 "item": f"{cp.get('index', '')}/{cp.get('count', '')}", "sequence": st.get("current_sequence", ""),
                 "playing": fmt(self.current), "pending": fmt(self.pending),
                 "queue": [fmt(a) for a in self.queue], "takeover": sorted(self.takeovers),
@@ -321,6 +342,11 @@ class Director:
         elif getattr(self, "idle_since", None) is None:
             self.idle_since = now
         with self.lock:
+            if self.muted:
+                self.forget_all()
+                if self.out.overlay_on:
+                    self.out.set_state(DISABLED)
+                return
             self.drop_old_moments()
             # ---- what is playing now?
             if self.pending and playing and name == self.pending["name"]:
@@ -452,6 +478,8 @@ class Director:
         return None
 
     def send(self, act):
+        if self.muted:                                   # second lock: the only place that inserts into the show
+            return
         idle = (self.status or {}).get("status_name") != "playing"
         # FPP idle (e.g. after the scheduled show ended): "Insert" would start it, but FPP's player still holds
         # the schedule's stop time and stops it again within a second (Dec 16, 23:39). "Start Playlist" clears

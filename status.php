@@ -2,7 +2,23 @@
 $cfgFile = "/home/fpp/media/config/house-scores.json";
 $stFile = "/home/fpp/media/config/house-scores-status.json";
 $msg = "";
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['test'])) {
+function hs_scores_on($cfgFile) {        // master switch: the saved setting, else the plugin's default
+    $u = file_exists($cfgFile) ? json_decode(file_get_contents($cfgFile), true) : array();
+    $d = json_decode(file_get_contents(dirname(__FILE__) . "/config.default.json"), true);
+    return (bool)($u['scores_on'] ?? ($d['scores_on'] ?? true));
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['scores_switch'])) {
+    $want = ($_POST['scores_switch'] === 'on');      // explicit on/off: pressing twice or reloading can't flip it back
+    $user = file_exists($cfgFile) ? json_decode(file_get_contents($cfgFile), true) : null;
+    if (!is_array($user)) { $user = json_decode(file_get_contents(dirname(__FILE__) . "/config.default.json"), true); }
+    $user['scores_on'] = $want;
+    file_put_contents($cfgFile, json_encode($user, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
+    $msg = $want ? "Scores are ON (within ~5 seconds)."
+                 : "ALL SCORES OFF (within ~5 seconds). Only a break FPP was already holding for the end of this song can still play.";
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['test']) && !hs_scores_on($cfgFile)) {
+    $msg = "Scores are OFF, so the test was not run. Turn scores ON first.";
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['test'])) {
     // The running service does the test through its own queue (one queue, so a test never collides with a
     // real score moment). It picks the request up within a couple of seconds.
     $kind = ($_POST['test'] === 'takeover') ? 'takeover' : 'touchdown';
@@ -48,6 +64,14 @@ $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : nul
 <div class="container-fluid">
 <h2>House Scores</h2>
 <?php if ($msg) echo "<p><b>" . htmlspecialchars($msg) . "</b></p>"; ?>
+<?php $scoresOn = hs_scores_on($cfgFile); ?>
+<div style="border:3px solid <?php echo $scoresOn ? '#2a2' : '#b00'; ?>;border-radius:8px;padding:12px;margin:10px 0">
+<h3 style="margin-top:0">All scores: <?php echo $scoresOn ? '<span style="color:#2a2">ON</span>' : '<span style="color:#b00">OFF</span>'; ?></h3>
+<p><?php echo $scoresOn ? "Scores and celebrations play between songs; takeover teams take over on game night."
+                        : "The show plays with no scores, celebrations, countdowns or takeovers until you turn this ON."; ?></p>
+<form method="post" style="margin:0"><input type="hidden" name="scores_switch" value="<?php echo $scoresOn ? 'off' : 'on'; ?>">
+<button type="submit" class="buttons" style="font-size:18px;padding:10px 18px"><?php echo $scoresOn ? 'Turn ALL scores OFF' : 'Turn scores ON'; ?></button></form>
+</div>
 <h4>Status</h4>
 <?php if (!$st) { echo "<p>No status yet (the service writes one after its first check).</p>"; } else { ?>
 <p>Last check: <?php echo htmlspecialchars($st['updated']); ?> &middot; <?php echo $st['live'] ? "<b>GAME LIVE</b>" : "no live game"; ?></p>

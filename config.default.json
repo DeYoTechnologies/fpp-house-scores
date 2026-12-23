@@ -1,5 +1,6 @@
 {
   "enabled": true,
+  "scores_on": false,
   "overlay_model": "Window-Matrix",
   "fpp_url": "http://127.0.0.1",
   "playlist_prefix": "Sports - ",
