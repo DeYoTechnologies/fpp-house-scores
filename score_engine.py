@@ -44,9 +44,9 @@ LEAGUES = {
 # espn_id may be left out: the team is then looked up by league + abbr when the service starts.
 DEFAULT_TEAMS = [
     {"key": "utah_fb",  "league": "college-football",        "abbr": "UTAH", "espn_id": "254",   "color": [255, 16, 16],  "priority": 1, "mode": "takeover", "party_every_min": 8,  "enabled": True},
-    # takeover test before Utah's Dec 30 game: ASU vs Washington, Tue Dec 22 8:30 PM ET. Added to saved settings
-    # automatically; skipped after "until" and removed from settings once a plugin update drops it
-    {"key": "asu_fb",   "league": "college-football",        "abbr": "ASU",  "espn_id": "9",     "color": [200, 0, 25],   "priority": 0, "mode": "takeover", "party_every_min": 8,  "enabled": True, "auto_add": True, "until": "2026-12-23"},
+    # takeover dress rehearsal before Utah's Dec 30 game: Cactus Bowl, UCF vs Minnesota, Sat Dec 26 7:30 PM ET. Added
+    # to saved settings automatically; skipped after "until", removed from settings once a plugin update drops it
+    {"key": "ucf_fb",   "league": "college-football",        "abbr": "UCF",  "espn_id": "2116",  "color": [255, 190, 0],  "priority": 0, "mode": "takeover", "party_every_min": 8,  "enabled": True, "auto_add": True, "until": "2026-12-27"},
     {"key": "bills",    "league": "nfl",                     "abbr": "BUF",  "espn_id": "2",     "color": [0, 70, 255],   "priority": 2, "mode": "periods",  "celebrate": ["TD"], "party_every_min": 12, "enabled": True},
     {"key": "uk_mbb",   "league": "mens-college-basketball", "abbr": "UK",   "espn_id": "96",    "color": [32, 96, 255],  "priority": 3, "mode": "breaks",   "party_every_min": 8,  "enabled": True},
     {"key": "usu_mbb",  "league": "mens-college-basketball", "abbr": "USU",  "espn_id": "328",   "color": [90, 160, 255], "priority": 4, "mode": "breaks",   "party_every_min": 8,  "enabled": True},
@@ -188,6 +188,8 @@ def hex_to_led(hexstr, fallback):
     mx = max(r, g, b)
     if mx < 20 or (max(r, g, b) - min(r, g, b)) < 30:   # black / gray / white -> not usable as an identity color
         return fallback
+    if r == mx and g <= 0.3 * r and b <= 0.6 * r:
+        b = min(b, 0.1 * r)              # maroon / crimson: any real blue in a red reads hot pink on the LEDs
     k = 255.0 / mx
     r, g, b = (int(c * k) for c in (r, g, b))
     mn = min(r, g, b)

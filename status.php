@@ -13,7 +13,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['test'])) {
     } else {
         file_put_contents($req, json_encode(array("kind" => $kind, "t" => time())));
         $msg = ($kind == 'takeover')
-            ? "Takeover test queued: after the current song, a fake Arizona State game takes over (~4 min), then the show carries on."
+            ? "Takeover test queued: after the current song, a fake game (test team or Utah) takes over (~4 min), then the show carries on."
             : "Test queued: after the current song, a fake Utah score for 15 s, then the touchdown celebration, then the show carries on.";
     }
 }
@@ -71,7 +71,7 @@ $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : nul
 <?php if (!count($st['games'])) echo "<li>No tracked games today.</li>"; ?></ul>
 <?php } ?>
 <form method="post" style="display:inline"><input type="hidden" name="test" value="1"><input type="submit" class="buttons" value="Test (fake Utah touchdown)"></form>
-<form method="post" style="display:inline"><input type="hidden" name="test" value="takeover"><input type="submit" class="buttons" value="Takeover test (fake Arizona State game, ~4 min)"></form>
+<form method="post" style="display:inline"><input type="hidden" name="test" value="takeover"><input type="submit" class="buttons" value="Takeover test (fake game, ~4 min)"></form>
 <h4>Recent log</h4>
 <pre style="max-height:260px;overflow:auto;font-size:11px"><?php
 foreach (array("/home/fpp/media/logs/house-scores.log") as $lf) {

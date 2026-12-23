@@ -36,6 +36,9 @@ def log(msg):
         pass
 
 
+RETIRED = {"iu_fb", "asu_fb"}              # past test teams: cleaned out of the saved settings
+
+
 def load_cfg():
     """Defaults from the plugin, overridden by the user's file (so plugin updates can add new settings)."""
     with open(os.path.join(HERE, "config.default.json")) as f:
@@ -60,8 +63,18 @@ def load_cfg():
             for t in user.get("teams", [])                                                   # follow the plugin
             if not (isinstance(t, dict) and t.get("auto_add") and t.get("key") not in offered)]
     added = [t for t in cfg["teams"] if t.get("auto_add") and t["key"] not in have] if user.get("teams") else []
-    if added or kept != user.get("teams", []):
-        user["teams"] = kept + added
+    new_teams = kept + added if user.get("teams") else user.get("teams", [])
+    # leftovers of a temporary team that is gone: its takeover switch and its celebrations in the saved settings
+    gone = {t["key"] for t in teams if t.get("auto_add") and t.get("key") not in offered} | RETIRED
+    off = [k for k in user.get("takeover_off", []) if k not in gone]
+    ucel = {k: v for k, v in user.get("celebrations", {}).items() if not any(k.startswith(g + "_") for g in gone)}
+    if new_teams != user.get("teams", []) or off != user.get("takeover_off", []) or ucel != user.get("celebrations", {}):
+        if "teams" in user:
+            user["teams"] = new_teams
+        if "takeover_off" in user:
+            user["takeover_off"] = off
+        if "celebrations" in user:
+            user["celebrations"] = ucel
         with open(CFG, "w") as f:
             json.dump(user, f, indent=2)
     cel = dict(cfg.get("celebrations", {}))
@@ -223,16 +236,19 @@ def run_test(d=None):
 
 
 def run_test_takeover(d=None):
-    """'Takeover test': a fake Arizona State game takes over the house after the current song - two game-day
+    """'Takeover test': a fake game (the current test team, else Utah) takes over the house after the current song - two game-day
     loop items, a touchdown (window flash + TD celebration), one more loop item, the final -> win party, then the
     show carries on. About 4 minutes."""
     standalone = d is None
     d = d or _standalone_director()
     log("TAKEOVER TEST: starting")
-    team = se.make_team({"key": "asu_fb_test", "seq": "asu_fb", "league": "college-football", "abbr": "ASU",
-                         "espn_id": "9", "color": [200, 0, 25], "priority": 0, "mode": "takeover"})
+    today = time.strftime("%Y-%m-%d")
+    base = next((t for t in se.DEFAULT_TEAMS if t.get("auto_add") and t.get("until", today) >= today),
+                next(t for t in se.DEFAULT_TEAMS if t["key"] == "utah_fb"))
+    team = se.make_team(dict(base, key=base["key"] + "_test", seq=base["key"]))
+    key, ab, tid = team["key"], team["abbr"], team["espn_id"]
     if not d.gameday_name(team):
-        log("TAKEOVER TEST: 'Sports - asu_fb_gameday' playlist missing - is 'Sports - ASU Gameday_v1.fseq' on FPP?")
+        log(f"TAKEOVER TEST: 'Sports - {team['seq']}_gameday' playlist missing - is its sequence on FPP?")
         return
     d.test_running = "takeover"
     seen = {"n": 0, "last": None}
@@ -242,20 +258,20 @@ def run_test_takeover(d=None):
             seen["last"] = c; seen["n"] += 1
         return seen["n"]
     try:
-        d.handle(team, se.Game(_fake_event("ASU", "9", 20, 21, detail="5:12 - 4th"), team), [])
+        d.handle(team, se.Game(_fake_event(ab, tid, 20, 21, detail="5:12 - 4th"), team), [])
         _wait(d, lambda: count() >= 3, standalone=standalone)
         log("TAKEOVER TEST: touchdown!")
-        d.handle(team, se.Game(_fake_event("ASU", "9", 27, 21, detail="3:40 - 4th"), team), [("TD", {})])
+        d.handle(team, se.Game(_fake_event(ab, tid, 27, 21, detail="3:40 - 4th"), team), [("TD", {})])
         _wait(d, lambda: count() >= 5, standalone=standalone)
         log("TAKEOVER TEST: final - win party next")
-        d.handle(team, se.Game(_fake_event("ASU", "9", 27, 21, state="post", detail="Final"), team), [("WIN", {})])
-        _wait(d, lambda: bool(d.current and d.current["event"] == "WIN" and d.current["team"]["key"] == "asu_fb_test"),
+        d.handle(team, se.Game(_fake_event(ab, tid, 27, 21, state="post", detail="Final"), team), [("WIN", {})])
+        _wait(d, lambda: bool(d.current and d.current["event"] == "WIN" and d.current["team"]["key"] == key),
               standalone=standalone)
     finally:
         with d.lock:
-            d.parties.pop("asu_fb_test", None)     # one party is enough for a test
-            d.takeovers.pop("asu_fb_test", None)
-        _wait(d, lambda: not any(a["team"]["key"] == "asu_fb_test" for a in d.queue + [d.pending, d.current] if a),
+            d.parties.pop(key, None)     # one party is enough for a test
+            d.takeovers.pop(key, None)
+        _wait(d, lambda: not any(a["team"]["key"] == key for a in d.queue + [d.pending, d.current] if a),
               standalone=standalone)
         d.test_running = ""
     log("TAKEOVER TEST: done - back to the show")
