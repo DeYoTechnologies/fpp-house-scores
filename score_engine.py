@@ -217,6 +217,8 @@ class Game:
         self.start = ev.get("date", "")
 
         self.state = ty.get("state", "pre")                # pre / in / post
+        if any(w in ty.get("name", "") for w in ("POSTPONED", "CANCEL", "FORFEIT")):
+            self.state = "off"                             # ESPN calls these "post" with 0-0: never a final score
         self.status_name = ty.get("name", "")              # STATUS_IN_PROGRESS, STATUS_HALFTIME, STATUS_END_PERIOD, STATUS_FINAL
         self.detail = ty.get("shortDetail") or ty.get("detail") or ""
         self.completed = bool(ty.get("completed"))
@@ -385,14 +387,14 @@ class Show:
         self.director = director
         self.out = output
         self.teams = teams
-        self.detectors = {t["key"]: Detector(t) for t in teams}
+        self.detectors = {}       # (team key, game id) -> Detector: last night's game never mixes with tonight's
         self.live = {}            # team key -> latest Game while in progress
         self.rotate_i = 0
         self.last_lead = {}
 
     def feed(self, team, game, now=None):
         now = time.time() if now is None else now
-        events = self.detectors[team["key"]].update(game)
+        events = self.detectors.setdefault((team["key"], game.id), Detector(team)).update(game)
         if team["kind"] == "basketball" and game.margin > team.get("blowout", 20):
             events = [e for e in events if e[0] != "RUN"]
         if self.director:                             # everything goes between songs (see director.py)

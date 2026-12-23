@@ -54,6 +54,8 @@ MODE_EVENTS = {     # which detected events earn a moment between songs, per mod
     "periods":  {"END_PERIOD", "HALFTIME"},
 }
 TAKEOVER_FLASH = {"TD", "FG", "SAFETY_OR_2PT"}
+MOMENT_MAX_AGE = 600         # a score break / celebration that couldn't play within 10 min is old news: drop it
+FINAL_MAX_AGE = 1800         # ...a final score stays worth showing for 30 min
 PREGAME_DUR = {"pregame": 30.0, "bridge": 10.0, "final10": 10.0, "kickoff": 41.0}   # seconds per pregame item
 PAD_MAX = 10                                         # "Sports - pad1" .. "pad10": dark pauses before the last 10 s     # window flash right away during a takeover (loop keeps running)
 
@@ -134,7 +136,7 @@ class Director:
             p["game"], p["seen"] = game, now
             if k and p["phase"] == "count":
                 p["k"] = k                               # ESPN moved the kickoff: count to the new time
-            if game.state == "post" or now > p["k"] + 3 * 3600 or (p["phase"] == "kicked" and game.state == "in"):
+            if game.state in ("post", "off") or now > p["k"] + 3 * 3600 or (p["phase"] == "kicked" and game.state == "in"):
                 self.pregames.pop(key, None)             # the takeover (or nothing) owns the house now
             return
         if game.state != "pre" or not k or not self.has_pregame(team):
@@ -183,8 +185,8 @@ class Director:
             elif names and names[-1] in ("LOSS", "DRAW"):
                 self.add_moment(team, game, "FINAL")
             for a in self.queue + [x for x in (self.pending, self.current) if x]:
-                if a["team"]["key"] == key:
-                    a["game"] = game                     # queued / playing moments show the newest score
+                if a["team"]["key"] == key and a["game"].id == game.id:
+                    a["game"] = game                     # same game only (Dec 23: tonight's 0-0 replaced a final). queued / playing moments show the newest score
 
     def watch_update(self, spec, games):
         """Neutral games (every CFP game): a short score break about every `every_min` minutes while any is on,
@@ -193,7 +195,7 @@ class Director:
         with self.lock:
             self.watch_spec = spec
             for g in games:
-                if g.state == "pre":
+                if g.state not in ("in", "post"):
                     continue
                 w = self.watch.setdefault(g.id, {"half_shown": False, "final_shown": False, "final_at": None})
                 if g.state == "post" and w["final_at"] is None:
@@ -227,7 +229,23 @@ class Director:
         g0 = pick[0]["game"]
         return {"kind": BREAK, "name": name, "team": g0.team, "game": g0, "event": "WATCH", "watch": pick}
 
+    def drop_old_moments(self):
+        """Nothing waits in the queue for hours: last night's scores must not open the next show (Dec 23, 15:31),
+        and a game that hasn't started never gets a moment (a takeover team's countdown doesn't use the queue)."""
+        now, keep = time.time(), []
+        for a in self.queue:
+            age = now - a.setdefault("queued", now)
+            limit = FINAL_MAX_AGE if a["event"] in ("FINAL", "WIN") else MOMENT_MAX_AGE
+            if age > limit or a["game"].state not in ("in", "post"):
+                self.log(f"dropped {a['team']['key']} {a['event']} - "
+                         + (f"{age / 60:.0f} min old" if age > limit else "game not started"))
+            else:
+                keep.append(a)
+        self.queue = keep
+
     def add_moment(self, team, game, event):
+        if game.state not in ("in", "post"):
+            return                                       # not started / postponed: never interrupt the show
         seq = f"{team.get('seq', team['key'])}_{EVENT_SEQ[event]}" if event in EVENT_SEQ else None
         has_seq = seq and self.prefix + seq in self.out.playlists()
         if has_seq:
@@ -303,6 +321,7 @@ class Director:
         elif getattr(self, "idle_since", None) is None:
             self.idle_since = now
         with self.lock:
+            self.drop_old_moments()
             # ---- what is playing now?
             if self.pending and playing and name == self.pending["name"]:
                 if self.current:
