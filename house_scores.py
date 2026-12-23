@@ -71,6 +71,20 @@ def load_cfg():
     return cfg
 
 
+_status_lock = threading.Lock()
+
+
+def _write_json_atomic(path, data):
+    """The status page file is written from two threads (the poll loop and the 5 s director refresh). They used
+    to share one temp name: one thread's os.replace moved it away and the other's failed with FileNotFoundError,
+    which crashed the service (Dec 21-22, three times - once 28 min before the ASU kickoff)."""
+    with _status_lock:
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=1)
+        os.replace(tmp, path)
+
+
 def write_status(games, any_live, cfg, director=None, teams=None):
     st = {"updated": datetime.now().isoformat(timespec="seconds"), "enabled": cfg.get("enabled", True),
           "live": any_live,
@@ -78,10 +92,7 @@ def write_status(games, any_live, cfg, director=None, teams=None):
           "teams": [{"key": t["key"], "league": t["league"], "mode": t.get("mode", "")} for t in (teams or [])],
           "games": [{"team": t["key"], "summary": g.summary(), "state": g.state, "start_utc": g.start}
                     for t, ev, g in games]}
-    tmp = STATUS + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(st, f, indent=1)
-    os.replace(tmp, STATUS)
+    _write_json_atomic(STATUS, st)
 
 
 def _other_copies():
@@ -136,19 +147,22 @@ def main():
         while True:
             time.sleep(5)
             try:
-                with open(STATUS) as f:
-                    st = json.load(f)
+                with _status_lock:
+                    with open(STATUS) as f:
+                        st = json.load(f)
                 st["director"] = director.state()
-                with open(STATUS + ".tmp", "w") as f:
-                    json.dump(st, f, indent=1)
-                os.replace(STATUS + ".tmp", STATUS)
+                _write_json_atomic(STATUS, st)
             except Exception:
                 pass
     threading.Thread(target=refresh_status, daemon=True).start()
     threading.Thread(target=watch_test_requests, args=(director,), daemon=True).start()
     threading.Thread(target=watch_loop, args=(director, teams), daemon=True).start()
-    se.run_live(out, record_dir=RECORDS, teams=teams, log=log, director=director,
-                status_cb=lambda games, live: write_status(games, live, load_cfg(), director, teams))
+    def status_cb(games, live):
+        try:
+            write_status(games, live, load_cfg(), director, teams)
+        except Exception as e:                          # the status page is cosmetic: never stop the show for it
+            log(f"status page not written: {e!r}")
+    se.run_live(out, record_dir=RECORDS, teams=teams, log=log, director=director, status_cb=status_cb)
 
 
 def _fake_event(abbr, tid, us, them, state="in", detail="1:42 - 4th"):
@@ -303,10 +317,11 @@ if __name__ == "__main__" and ("--test" in sys.argv or "--test-takeover" in sys.
     sys.exit(0)
 
 if __name__ == "__main__":
-    while True:                     # crash guard: log it, wait, start over
-        try:
-            main()
-            break
-        except Exception as e:
-            log(f"crashed: {e!r} - restarting in 60 s")
-            time.sleep(60)
+    try:
+        main()
+    except Exception:
+        # Crash guard: log the whole traceback and END THE PROCESS; systemd (Restart=always, 30 s) starts a clean
+        # one. Restarting main() inside the same process left the old Director thread running next to the new one:
+        # at the ASU game (Dec 22) the stale one never heard "game on" and kept drawing KICKOFF over the live score.
+        log("crashed - the service restarts in 30 s: " + traceback.format_exc().replace("\n", " | "))
+        os._exit(1)

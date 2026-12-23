@@ -98,6 +98,14 @@ class Director:
     def has_pregame(self, team):
         return all(self.pregame_name(team, p) for p in ("pregame", "final10", "kickoff"))
 
+    def drop_stale_pregames(self):
+        """No ESPN update for 10 min after kickoff: stop holding KICKOFF (the poll loop died or the game vanished)."""
+        now = time.time()
+        for key, p in list(self.pregames.items()):
+            if p["phase"] == "kicked" and now - p.get("seen", now) > 600:
+                self.log(f"{key}: no game updates for 10 min after kickoff - dropping the KICKOFF hold")
+                self.pregames.pop(key, None)
+
     def owners(self):
         """Teams that own the house right now (a takeover game, or a countdown before one)."""
         return set(self.takeovers) | set(self.pregames)
@@ -108,7 +116,7 @@ class Director:
         k = game.start_ts()
         p = self.pregames.get(key)
         if p:
-            p["game"] = game
+            p["game"], p["seen"] = game, now
             if k and p["phase"] == "count":
                 p["k"] = k                               # ESPN moved the kickoff: count to the new time
             if game.state == "post" or now > p["k"] + 3 * 3600 or (p["phase"] == "kicked" and game.state == "in"):
@@ -118,7 +126,7 @@ class Director:
             return
         lead = 60 * float(team.get("pregame_min", 30))
         if k - lead <= now < k + 20 * 60:
-            self.pregames[key] = {"team": team, "game": game, "k": k, "phase": "count"}
+            self.pregames[key] = {"team": team, "game": game, "k": k, "phase": "count", "seen": now}
             self.log(f"{key}: kickoff {time.strftime('%H:%M', time.localtime(k))} - pregame countdown starts after "
                      f"the current item")
 
@@ -259,6 +267,7 @@ class Director:
         return sorted(self.takeovers.values(), key=lambda g: g.team.get("priority", 50))[0]
 
     def tick(self):
+        self.drop_stale_pregames()
         self.out.playlists()          # cached; (re)writes the celebration/pregame playlists every 10 min
         st = self.out._req("GET", "/api/fppd/status")
         if not isinstance(st, dict):
@@ -549,5 +558,5 @@ class Director:
             self.out.set_state(DISABLED)
         if a["kind"] != "gameday":
             self.log(f"done: {a['team']['key']} {a['event']}")
-        elif not handoff:
+        elif not handoff and not self.owners():
             self.log(f"{a['team']['key']}: takeover over - back to the show")
