@@ -89,7 +89,9 @@ def write_status(games, any_live, cfg, director=None, teams=None):
     st = {"updated": datetime.now().isoformat(timespec="seconds"), "enabled": cfg.get("enabled", True),
           "live": any_live,
           "director": director.state() if director else None,
-          "teams": [{"key": t["key"], "league": t["league"], "mode": t.get("mode", "")} for t in (teams or [])],
+          "teams": [{"key": t["key"], "league": t["league"], "mode": t.get("mode", ""),
+                     "takeover_on": t.get("mode") == "takeover" and t["key"] not in cfg.get("takeover_off", [])}
+                    for t in (teams or [])],
           "games": [{"team": t["key"], "summary": g.summary(), "state": g.state, "start_utc": g.start}
                     for t, ev, g in games]}
     _write_json_atomic(STATUS, st)
@@ -150,6 +152,7 @@ def main():
                 with _status_lock:
                     with open(STATUS) as f:
                         st = json.load(f)
+                director.set_takeover_off(load_cfg().get("takeover_off", []))   # status page toggle
                 st["director"] = director.state()
                 _write_json_atomic(STATUS, st)
             except Exception:

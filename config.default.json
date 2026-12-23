@@ -9,6 +9,7 @@
   ],
   "final_hold_min": 30,
   "fallback_playlists": ["Utah Game Night"],
+  "takeover_off": ["asu_fb"],
   "celebrations": {
     "utah_fb_gameday": "Sports - Utah Gameday_v1.fseq",
     "utah_fb_pregame": "Sports - Utah Pregame_v1.fseq",

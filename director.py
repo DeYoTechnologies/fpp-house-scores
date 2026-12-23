@@ -78,6 +78,7 @@ class Director:
         self.watch_spec = {}
         self.last_watch = 0
         self.pregames = {}         # team key -> {"team", "game", "k" (scheduled kickoff, epoch s), "phase"}
+        self.takeover_off = set(cfg.get("takeover_off", []))   # takeover teams switched off on the status page
         self.out.ensure_break_playlist(BREAK_SECONDS)
         for n in range(1, PAD_MAX + 1):      # lights-out pads before the final 10 s
             self.out._ensure_playlist(f"{self.prefix}pad{n}", {"type": "pause", "duration": n}, "House Scores pregame pad")
@@ -90,6 +91,20 @@ class Director:
     def gameday_name(self, team):
         n = f"{self.prefix}{team.get('seq', team['key'])}_gameday"
         return n if n in self.out.playlists() else None
+
+    def set_takeover_off(self, keys):
+        """Status page toggle (read every 5 s): a takeover team switched off plays like a 'periods' team -
+        the show keeps running, quarter/half scores and its TD/win celebrations go between songs."""
+        keys = set(keys or [])
+        if keys == self.takeover_off:
+            return
+        for k in keys - self.takeover_off:
+            self.log(f"{k}: takeover switched OFF - the show carries on, scores between songs")
+            self.takeovers.pop(k, None)
+            self.pregames.pop(k, None)
+        for k in self.takeover_off - keys:
+            self.log(f"{k}: takeover switched ON")
+        self.takeover_off = keys
 
     def pregame_name(self, team, part):
         n = f"{self.prefix}{team.get('seq', team['key'])}_{part}"
@@ -135,6 +150,9 @@ class Director:
         names = [e[0] for e in events]
         key = team["key"]
         with self.lock:
+            extra = set()
+            if mode == "takeover" and team["key"] in self.takeover_off:
+                mode, extra = "periods", {"TD"}          # switched off on the status page: TDs still celebrate
             if mode == "takeover" and not self.gameday_name(team):
                 mode = "breaks"                          # no game-day loop built for this team yet
             if mode == "takeover":
@@ -154,7 +172,7 @@ class Director:
                 for name in names:
                     if name in TAKEOVER_FLASH:
                         self.flash = (window_celebration(game, name if name in ("TD", "FG") else "SCORE"), time.time())
-            wanted = set(MODE_EVENTS.get(mode, set())) | set(team.get("celebrate", []))
+            wanted = set(MODE_EVENTS.get(mode, set())) | set(team.get("celebrate", [])) | extra
             for name in names:
                 if name in wanted:
                     self.add_moment(team, game, name)

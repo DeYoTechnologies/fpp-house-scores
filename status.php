@@ -26,6 +26,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cfg'])) {
         $msg = "Saved and restarted.";
     }
 }
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['takeover_toggle'])) {
+    // Game takeover on/off per team. The running service reads it within ~5 s (no restart): off = the show keeps
+    // playing and that team's scores / TD / win celebrations go between songs.
+    $key = preg_replace('/[^a-z0-9_]/', '', $_POST['takeover_toggle']);
+    $user = file_exists($cfgFile) ? json_decode(file_get_contents($cfgFile), true) : array();
+    if (!is_array($user)) { $user = array(); }
+    $def = json_decode(file_get_contents(dirname(__FILE__) . "/config.default.json"), true);
+    $off = isset($user['takeover_off']) ? $user['takeover_off'] : ($def['takeover_off'] ?? array());
+    if (in_array($key, $off)) { $off = array_values(array_diff($off, array($key))); $msg = "$key takeover ON."; }
+    else { $off[] = $key; $msg = "$key takeover OFF - the show carries on; scores go between songs."; }
+    $user['takeover_off'] = $off;
+    file_put_contents($cfgFile, json_encode($user, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+}
 $cfg = file_exists($cfgFile) ? file_get_contents($cfgFile) : file_get_contents(dirname(__FILE__) . "/config.default.json");
 $st = file_exists($stFile) ? json_decode(file_get_contents($stFile), true) : null;
 ?>
@@ -68,6 +81,21 @@ foreach (array("/home/fpp/media/logs/house-scores.log") as $lf) {
     }
 }
 ?></pre>
+<h4>Game takeovers</h4>
+<p>ON = when that team plays, the house switches to its game-day look (countdown, kickoff, live score on the window)
+until the final. OFF = the Christmas show keeps playing; scores and touchdowns go between songs.</p>
+<?php
+$cj = json_decode($cfg, true);
+$defj = json_decode(file_get_contents(dirname(__FILE__) . "/config.default.json"), true);
+$offNow = isset($cj['takeover_off']) ? $cj['takeover_off'] : ($defj['takeover_off'] ?? array());
+foreach (($st['teams'] ?? array()) as $t) {
+    if ($t['mode'] !== 'takeover') continue;
+    $on = !in_array($t['key'], $offNow);
+    echo '<form method="post" style="margin:4px 0"><input type="hidden" name="takeover_toggle" value="' . htmlspecialchars($t['key']) . '">'
+       . '<b>' . htmlspecialchars($t['key']) . '</b>: ' . ($on ? '<span style="color:green">ON</span>' : '<span style="color:#b00">OFF</span>')
+       . ' <button type="submit" class="buttons">' . ($on ? 'Turn takeover OFF' : 'Turn takeover ON') . '</button></form>';
+}
+?>
 <h4>Teams</h4>
 <ul><?php if (!empty($st['teams'])) { foreach ($st['teams'] as $t) echo "<li>" . htmlspecialchars($t['key'] . " - " . $t['league'] . " - mode: " . $t['mode']) . "</li>"; } else { $cj = json_decode($cfg, true); foreach (($cj['teams'] ?? array()) as $t) { if (is_array($t)) echo "<li>" . htmlspecialchars($t['key'] . " - " . $t['league'] . (empty($t['enabled']) ? " (off)" : "")) . "</li>"; } } ?></ul>
 <p>To add a team: copy one team block in the settings below, change key, league (college-football, nfl,
