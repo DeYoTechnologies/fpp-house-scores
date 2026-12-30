@@ -390,6 +390,13 @@ class Director:
                     self.log("show is done for the night - win parties over")
                     self.parties.clear()
                 return
+            if playing and not night and not getattr(self, "test_mode", False):
+                # past house hours the overnight loop plays: nothing is ever put into it (Dec 30)
+                if self.parties or self.queue:
+                    self.log("past house hours - no more parties or scores tonight")
+                    self.parties.clear()
+                    self.queue.clear()
+                return
             if playing and not ours:
                 item = (name, index)
                 new_item = item != self.last_item
