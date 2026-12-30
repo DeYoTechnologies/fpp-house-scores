@@ -46,7 +46,7 @@ BREAK_SECONDS = 15
 WATCH_PER_GAME = 6           # seconds each playoff game is on the window during a watch break (1-3 games)
 PARTY_MIN_GAP = 300          # seconds between any two win parties (several winners take turns)
 SHOW_SEEN_S = 4 * 3600       # a takeover may run on after the show stops if the show played within this long
-PARTY_SCORE = (1.0, 8.0)     # win party: the plugin draws the FINAL score on the window during these seconds
+PARTY_SCORE = (1.0, 6.5)     # win party: the plugin draws the FINAL score on the window during these seconds
 EVENT_SEQ = {"TD": "td", "FG": "fg", "GOAL": "goal", "RUN": "run", "TAKE_LEAD": "lead", "WIN": "win"}
 MODE_EVENTS = {     # which detected events earn a moment between songs, per mode (WIN is always a party)
     "takeover": {"TD"},
@@ -316,7 +316,8 @@ class Director:
             except Exception as e:
                 self.error(f"director: {e!r}")
                 time.sleep(2)
-            time.sleep(0.25 if self.pregames else 1.0)
+            cur = self.current                           # win party: let go of the window well before its 8.0 s explosion
+            time.sleep(0.25 if self.pregames or (cur and cur["event"] == "WIN") else 1.0)
 
     def takeover_game(self):
         if not self.takeovers:

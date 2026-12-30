@@ -16,6 +16,7 @@
     "utah_fb_pregame": "Sports - Utah Pregame_v2.fseq",
     "utah_fb_bridge": "Sports - Utah Pregame Bridge_v2.fseq",
     "utah_fb_final10": "Sports - Utah Final10_v1.fseq",
+    "utah_fb_win": {"seq": "Sports - Utah Win_v1.fseq", "media": "Utah Win Party - Utah Man v1.mp3"},
     "utah_fb_kickoff": {"seq": "Sports - Utah Kickoff_v2.fseq", "media": "44. University of Utah, Utah Man.mp3"},
     "utah_fb_td": "Sports - Utah TD_v1.fseq",
     "ucf_fb_gameday": "Sports - UCF Gameday_v1.fseq",
