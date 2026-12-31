@@ -78,7 +78,11 @@ def load_cfg():
         with open(CFG, "w") as f:
             json.dump(user, f, indent=2)
     cel = dict(cfg.get("celebrations", {}))
-    cel.update(user.get("celebrations", {}))
+    for k, v in user.get("celebrations", {}).items():
+        new = cel.get(k)
+        if isinstance(v, str) and isinstance(new, dict) and new.get("seq") == v:
+            continue                                     # an old saved copy of the same sequence, from before it had audio
+        cel[k] = v
     cfg.update(user)
     cfg["celebrations"] = cel
     return cfg

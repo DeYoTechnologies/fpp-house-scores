@@ -20,6 +20,7 @@
     "utah_fb_kickoff": {"seq": "Sports - Utah Kickoff_v2.fseq", "media": "44. University of Utah, Utah Man.mp3"},
     "utah_fb_td": {"seq": "Sports - Utah TD_v1.fseq", "media": "Utah TD - announcer v2.mp3"},
     "utah_fb_pat": {"seq": "Sports - Utah XP_v1.fseq", "media": "Utah Extra Point - announcer v1.mp3"},
+    "utah_fb_two": {"seq": "Sports - Utah 2PT_v1.fseq", "media": "Utah 2-Point - announcer v2.mp3"},
     "utah_fb_fg": {"seq": "Sports - Utah FG_v1.fseq", "media": "Utah Field Goal - announcer v1.mp3"},
     "ucf_fb_gameday": "Sports - UCF Gameday_v1.fseq",
     "ucf_fb_pregame": "Sports - UCF Pregame_v1.fseq",
