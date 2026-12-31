@@ -405,8 +405,10 @@ class Director:
                 new_item = False
             if self.pending:
                 return                                   # one pending insert at a time (FPP keeps only one)
-            self.schedule_parties()
-            act = self.next_action(new_item)
+            act = self.nonstop_party()
+            if not act:
+                self.schedule_parties()
+                act = self.next_action(new_item)
             if act:
                 self.send(act)
 
@@ -518,6 +520,21 @@ class Director:
         elif act["kind"] != "gameday" or not self.current or self.current["kind"] != "gameday":
             how = "start now (FPP idle)" if idle else "insert after current"
             self.log(f"{how}: {act['name']} ({act['team']['key']} {act['event']})")
+
+    def nonstop_party(self):
+        """Teams in cfg party_nonstop: after a win their party runs back to back until midnight, no other breaks
+        (Taylor, Fiesta Bowl night). A game or countdown that owns the house still comes first."""
+        if self.owners():
+            return None
+        for key in self.cfg.get("party_nonstop", ["utah_fb"]):
+            p = self.parties.get(key)
+            base = f"{self.prefix}{p['team'].get('seq', key)}_win" if p else None
+            if base and {base, base + "_b"} <= set(self.out.playlists()):
+                self.queue.clear()
+                self.last_party = time.time()
+                name = base + "_b" if self.current and self.current["name"] == base else base
+                return {"kind": "celebration", "name": name, "team": p["team"], "game": p["game"], "event": "WIN"}
+        return None
 
     def schedule_parties(self):
         now = time.time()

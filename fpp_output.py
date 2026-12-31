@@ -312,7 +312,7 @@ class FppOutput:
             entry = {"type": "both", "sequenceName": fseq["seq"], "mediaName": fseq["media"]} \
                 if isinstance(fseq, dict) and fseq.get("media") else \
                 {"type": "sequence", "sequenceName": fseq["seq"] if isinstance(fseq, dict) else fseq}
-            twins = key.endswith(("_gameday", "_pregame", "_bridge"))   # loop items get a "_b" twin
+            twins = key.endswith(("_gameday", "_pregame", "_bridge", "_win"))   # loop items get a "_b" twin
             for k in ([key, key + "_b"] if twins else [key]):
                 try:
                     self._ensure_playlist(self.prefix + k, dict(entry), "House Scores celebration")
