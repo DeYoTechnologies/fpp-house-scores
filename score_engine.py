@@ -159,7 +159,7 @@ TEAMS = [make_team(d) for d in DEFAULT_TEAMS]
 RULES = {
     "football": {
         "TD": "{team}_td", "FG": "{team}_fg", "SAFETY_OR_2PT": "{team}_score_small",
-        "PAT": None, "SCORE": "{team}_score_small",
+        "PAT": None, "TWO_PT": None, "SCORE": "{team}_score_small",
         "OPP_SCORE": None, "TAKE_LEAD": None, "LOSE_LEAD": None,
         "END_PERIOD": "score_card", "HALFTIME": "score_card",
         "GAME_START": "{team}_kickoff", "WIN": "{team}_win", "LOSS": None, "DRAW": None,
@@ -281,6 +281,7 @@ class Detector:
         self.run_them = 0
         self.run_fired = False
         self.break_seen = None      # (period, kind) so a break fires once
+        self.try_open = False       # football: our last score was a touchdown and its extra point / 2-pt try is still to come
 
     def update(self, g):
         p, ev = self.prev, []
@@ -297,8 +298,16 @@ class Detector:
             du, dt = max(du, 0), max(dt, 0)
         kind = self.team["kind"]
         if du > 0:
-            ev.append((self.classify(du), {"points": du}))
+            name = self.classify(du)
+            if kind == "football":                       # +2 right after our TD = the 2-pt try, otherwise a safety
+                if name == "SAFETY_OR_2PT" and self.try_open:
+                    name = "TWO_PT"
+                self.try_open = name == "TD" and du == 6
+            ev.append((name, {"points": du}))
+            if kind == "football" and du in (7, 8):      # touchdown and try caught in one poll
+                ev.append(("PAT" if du == 7 else "TWO_PT", {"points": du - 6}))
         if dt > 0:
+            self.try_open = False
             ev.append(("OPP_SCORE", {"points": dt}))
         if kind == "basketball":
             ev += self.track_run(du, dt)
@@ -531,7 +540,19 @@ def run_live(output, record_dir=None, teams=None, status_cb=None, log=print, dir
                 log(f"idle failed: {e}")
         if status_cb:
             status_cb(games, any_live)
-        time.sleep(15 if any_live else min(wake, 30.0) if soon else max(15.0, wake))
+        fast = [(t, ev, g) for t, ev, g in games if g.state == "in" and t.get("mode") == "takeover"]
+        until = time.time() + (15 if any_live else min(wake, 30.0) if soon else max(15.0, wake))
+        while fast and until - time.time() > 5:          # our game has the house: look at it alone every 5 s in between
+            time.sleep(5)
+            for t, ev, g in fast:
+                try:
+                    st = start_utc(g)
+                    new = find_event(fetch(t, (st or datetime.now(timezone.utc)).astimezone()), t)
+                    if new and str(new["id"]) == str(ev["id"]):
+                        show.feed(t, Game(new, t))
+                except Exception as e:
+                    log(f"fast poll {t['key']}: {e!r}")
+        time.sleep(max(0.0, until - time.time()))
 
 
 def run_replay(path, output, speed=20.0, quiet_wait=False, teams=None):

@@ -358,14 +358,14 @@ class FppOutput:
                 return
             time.sleep(0.5)
 
-    def house_hours_now(self):
+    def house_hours_now(self, ts=None):
         a, b = self.cfg.get("house_hours", ["08:00", "00:00"])
-        now = datetime.now().strftime("%H:%M")
+        now = (datetime.fromtimestamp(ts) if ts else datetime.now()).strftime("%H:%M")
         return a <= now < b if a <= b else (now >= a or now < b)
 
 
 # -------------------------------------------------------------------- window-only celebrations
-WORDS = {"TD": "TD", "FG": "FG", "WIN": "WIN", "RUN": "RUN", "TAKE_LEAD": "LEAD", "SAFETY_OR_2PT": "+2",
+WORDS = {"TD": "TD", "FG": "FG", "WIN": "WIN", "RUN": "RUN", "TAKE_LEAD": "LEAD", "SAFETY_OR_2PT": "+2", "TWO_PT": "+2", "PAT": "+1",
          "SCORE": "PTS", "GAME_START": "GO", "HALFTIME": "HALF", "END_PERIOD": "END"}
 
 def _big5(px, s, y, color):

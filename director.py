@@ -1,4 +1,4 @@
-"""Director - decides WHEN the house shows sports, so nothing ever cuts into a song.
+"""Director - decides WHEN the house shows sports, so nothing ever cuts into a song (only into our own game-day loop).
 
 Everything goes between playlist items with FPP's "Insert Playlist After Current": FPP finishes the current
 item, plays our playlist, then carries on with the show's NEXT item from its start. Our playlists keep their one
@@ -27,11 +27,13 @@ Pregame (takeover teams that have the four pregame playlists, e.g. Utah)
 
 Modes (team "mode" in settings)
   takeover     from the first song boundary after kickoff to the final, the house plays the team's game-day loop
-               instead of the show (halftime too); touchdowns -> window flash at once + the TD celebration after the
-               current loop item; field goals / safeties -> window flash only. If the show's schedule ends while the
-               game is on, the loop keeps going until the final, never past midnight (house_hours). Needs the
-               "<team>_gameday" celebration; without it the team behaves like "breaks". Other teams during a takeover:
-               celebrations still play between loop items, score breaks are skipped.
+               instead of the show (halftime too). Touchdowns cut the loop short: window flash + TD celebration at once
+               ("Next Playlist Item" after the insert, see cut_loop). Extra points, 2-pt tries and field goals do the
+               same once "<team>_pat" / "_two" / "_fg" are built, else field goals flash the window and extra points
+               only change the score. From the countdown to the end of the win party NO other team gets on the house.
+               A win -> its party starts at once and runs back to back until midnight; the last one plays to its end.
+               If the schedule ends while the game is on, the loop keeps going until the final, never past midnight
+               (house_hours). Needs the "<team>_gameday" celebration; without it the team behaves like "breaks".
   breaks       (UK, USU) a score break between every show item while the game is on; runs / lead / halftime /
                win go between items too.
   periods      (NBA, Bills) a score break after each quarter/half; extra events per team "celebrate"; win -> party.
@@ -47,13 +49,17 @@ WATCH_PER_GAME = 6           # seconds each playoff game is on the window during
 PARTY_MIN_GAP = 300          # seconds between any two win parties (several winners take turns)
 SHOW_SEEN_S = 4 * 3600       # a takeover may run on after the show stops if the show played within this long
 PARTY_SCORE = (1.0, 6.5)     # win party: the plugin draws the FINAL score on the window during these seconds
-EVENT_SEQ = {"TD": "td", "FG": "fg", "GOAL": "goal", "RUN": "run", "TAKE_LEAD": "lead", "WIN": "win"}
+EVENT_SEQ = {"TD": "td", "FG": "fg", "GOAL": "goal", "RUN": "run", "TAKE_LEAD": "lead", "WIN": "win",
+             "PAT": "pat", "TWO_PT": "two"}
 MODE_EVENTS = {     # which detected events earn a moment between songs, per mode (WIN is always a party)
     "takeover": {"TD"},
     "breaks":   {"RUN", "TAKE_LEAD", "HALFTIME", "GAME_START", "GOAL", "TD"},
     "periods":  {"END_PERIOD", "HALFTIME"},
 }
-TAKEOVER_FLASH = {"TD", "FG", "SAFETY_OR_2PT"}
+TAKEOVER_FLASH = {"TD", "FG", "SAFETY_OR_2PT", "TWO_PT"}
+TAKEOVER_SMALL = {"FG", "PAT", "TWO_PT"}              # these get a house celebration only once "<team>_fg/_pat/_two" is built
+ACTIVE = ("playing", "stopping gracefully", "stopping gracefully after loop")
+CUT_MIN_LEFT = 2.0           # don't skip the loop item when it is about to end by itself
 MOMENT_MAX_AGE = 600         # a score break / celebration that couldn't play within 10 min is old news: drop it
 FINAL_MAX_AGE = 1800         # ...a final score stays worth showing for 30 min
 PREGAME_DUR = {"pregame": 30.0, "bridge": 10.0, "final10": 10.0, "kickoff": 41.0}   # seconds per pregame item
@@ -144,6 +150,24 @@ class Director:
         """Teams that own the house right now (a takeover game, or a countdown before one)."""
         return set(self.takeovers) | set(self.pregames)
 
+    def house_team(self):
+        """Whose night it is: teams with a game / countdown on, else the winner whose party runs until midnight."""
+        return self.owners() or {k for k in self.parties if self.is_nonstop(k)}
+
+    def may_play(self, key):
+        """During a countdown, a takeover or its win party NO other team gets on the house (Taylor, Dec 31)."""
+        h = self.house_team()
+        return not h or key in h
+
+    def is_nonstop(self, key):
+        """A takeover team's win party runs back to back until midnight (switching its takeover OFF on the status page
+        turns that back into a party every party_every_min)."""
+        p = self.parties.get(key)
+        if not p or p["team"].get("mode") != "takeover" or key in self.takeover_off or key.endswith("_test"):
+            return False
+        base = f"{self.prefix}{p['team'].get('seq', key)}_win"
+        return {base, base + "_b"} <= set(self.out.playlists())
+
     def pregame_update(self, team, game):
         """Called with every poll of a takeover team's game."""
         key, now = team["key"], time.time()
@@ -194,13 +218,17 @@ class Director:
                     if name in TAKEOVER_FLASH:
                         self.flash = (window_celebration(game, name if name in ("TD", "FG") else "SCORE"), time.time())
             wanted = set(MODE_EVENTS.get(mode, set())) | set(team.get("celebrate", [])) | extra
+            if mode == "takeover":
+                have = self.out.playlists()
+                wanted |= {e for e in TAKEOVER_SMALL if f"{self.prefix}{team.get('seq', key)}_{EVENT_SEQ[e]}" in have}
             for name in names:
                 if name in wanted:
                     self.add_moment(team, game, name)
             if "WIN" in names:
                 every = 60 * float(team.get("party_every_min", 8 if mode != "periods" else 12))
                 self.parties[key] = {"team": team, "game": game, "every": every, "next": 0}
-                self.log(f"{key} won - win party every {every / 60:.0f} min for the rest of the night")
+                self.log(f"{key} won - win party " + ("back to back until midnight" if self.is_nonstop(key) else
+                                                      f"every {every / 60:.0f} min for the rest of the night"))
             elif names and names[-1] in ("LOSS", "DRAW"):
                 self.add_moment(team, game, "FINAL")
             for a in self.queue + [x for x in (self.pending, self.current) if x]:
@@ -267,14 +295,14 @@ class Director:
     def add_moment(self, team, game, event):
         if self.muted or game.state not in ("in", "post"):
             return                                       # not started / postponed: never interrupt the show
+        if not self.may_play(team["key"]):
+            self.log(f"skipping {team['key']} {event} - another team has the house")
+            return
         seq = f"{team.get('seq', team['key'])}_{EVENT_SEQ[event]}" if event in EVENT_SEQ else None
         has_seq = seq and self.prefix + seq in self.out.playlists()
         if has_seq:
             act = {"kind": "celebration", "name": self.prefix + seq, "team": team, "game": game, "event": event}
         else:
-            if self.owners() and team["key"] not in self.owners():
-                self.log(f"skipping {team['key']} {event} score break - another team has the house")
-                return
             if event == "TD" and team["key"] in self.takeovers:
                 return                                   # the window flash already showed it
             act = {"kind": BREAK, "name": self.prefix + BREAK, "team": team, "game": game, "event": event}
@@ -317,7 +345,7 @@ class Director:
                 self.error(f"director: {e!r}")
                 time.sleep(2)
             cur = self.current                           # win party: let go of the window well before its 8.0 s explosion
-            time.sleep(0.25 if self.pregames or (cur and cur["event"] == "WIN") else 1.0)
+            time.sleep(0.25 if self.pregames or self.takeovers or (cur and cur["event"] == "WIN") else 1.0)
 
     def takeover_game(self):
         if not self.takeovers:
@@ -333,8 +361,11 @@ class Director:
         self.status = st
         cur = (st.get("current_playlist") or {})
         name, index = cur.get("playlist", ""), cur.get("index", "")
-        playing = st.get("status_name") == "playing"
-        ours = playing and name.startswith(self.prefix)
+        ours = st.get("status_name") in ACTIVE and name.startswith(self.prefix)
+        # At the schedule's end FPP says "stopping gracefully" but still plays our item to its end, and still takes the
+        # next insert. Reading that as "stopped" restarted a party on top of itself at 23:59 (Dec 30).
+        playing = st.get("status_name") == "playing" or ours
+        show_ending = st.get("status_name") in ACTIVE and not playing
         now = time.time()
         if playing and not ours:
             self.show_seen = now
@@ -381,7 +412,12 @@ class Director:
             elif playing and name in self.cfg.get("fallback_playlists", []) and self.owner_game():
                 self.draw_owner_window()                 # the fallback loop: same window as our game-day items
 
+            # ---- a touchdown (or the win) doesn't wait for the loop: skip the rest of the game-day item
+            self.cut_loop(name)
+
             # ---- may we hand FPP something?
+            if show_ending:
+                return                                   # the show is finishing its last song: let it
             night = self.out.house_hours_now()
             takeover_night = (bool(self.takeovers or self.parties or self.pregames) and night and now - self.show_seen < SHOW_SEEN_S) \
                 or (getattr(self, "test_mode", False) and bool(self.queue or self.takeovers or self.parties))
@@ -403,7 +439,7 @@ class Director:
                 self.last_item = item
             else:
                 new_item = False
-            if self.pending:
+            if self.pending and not self.overrides_pending():
                 return                                   # one pending insert at a time (FPP keeps only one)
             act = self.nonstop_party()
             if not act:
@@ -427,7 +463,7 @@ class Director:
         if cur and cur.get("dur") and cur.get("t0"):
             return cur["t0"] + cur["dur"]
         st = self.status or {}
-        if st.get("status_name") != "playing":
+        if st.get("status_name") not in ACTIVE:
             return now
         try:
             return now + float(st.get("seconds_remaining", 0))
@@ -466,6 +502,9 @@ class Director:
             return step                                  # the countdown waits for nothing (moments queue up)
         tg = self.owner_game()
         cur = self.current
+        for a in [a for a in self.queue if not self.may_play(a["team"]["key"])]:
+            self.log(f"dropped {a['team']['key']} {a['event']} - another team has the house")
+            self.queue.remove(a)
         for i, a in enumerate(self.queue):               # queued moments first (never the same name twice in a row)
             if not cur or a["name"] != cur["name"]:
                 return self.queue.pop(i)
@@ -490,7 +529,7 @@ class Director:
     def send(self, act):
         if self.muted:                                   # second lock: the only place that inserts into the show
             return
-        idle = (self.status or {}).get("status_name") != "playing"
+        idle = (self.status or {}).get("status_name") not in ACTIVE
         # FPP idle (e.g. after the scheduled show ended): "Insert" would start it, but FPP's player still holds
         # the schedule's stop time and stops it again within a second (Dec 16, 23:39). "Start Playlist" clears
         # that stop time. While FPP plays, "Insert Playlist After Current" puts it between items as usual.
@@ -504,6 +543,7 @@ class Director:
             self.error(f"insert {act['name']} failed: {e!r}")
             return
         act["sent"], act["items_seen"] = time.time(), 0
+        act["cut"] = self.wants_cut(act)
         cur = self.current
         if not idle and cur and cur.get("dur") and cur.get("t0"):
             act["expect_t0"] = cur["t0"] + cur["dur"]     # chained after one of ours: starts exactly when it ends
@@ -522,21 +562,56 @@ class Director:
             self.log(f"{how}: {act['name']} ({act['team']['key']} {act['event']})")
 
     def nonstop_party(self):
-        """Teams in cfg party_nonstop: after a win their party runs back to back until midnight, no other breaks
-        (Taylor, Fiesta Bowl night). A game or countdown that owns the house still comes first."""
+        """After a takeover team's win its party runs back to back until midnight, no other breaks (Taylor, Fiesta
+        Bowl night). A game or countdown that owns the house still comes first."""
         if self.owners():
             return None
-        for key in self.cfg.get("party_nonstop", ["utah_fb"]):
-            p = self.parties.get(key)
-            base = f"{self.prefix}{p['team'].get('seq', key)}_win" if p else None
-            if base and {base, base + "_b"} <= set(self.out.playlists()):
+        for key, p in sorted(self.parties.items(), key=lambda kv: kv[1]["team"].get("priority", 50)):
+            if self.is_nonstop(key):
+                if not self.out.house_hours_now(self.current_ends() + 0.5):
+                    return None                          # it would start after midnight: tonight's last one is playing
+                base = f"{self.prefix}{p['team'].get('seq', key)}_win"
                 self.queue.clear()
                 self.last_party = time.time()
                 name = base + "_b" if self.current and self.current["name"] == base else base
                 return {"kind": "celebration", "name": name, "team": p["team"], "game": p["game"], "event": "WIN"}
         return None
 
+    def wants_cut(self, act):
+        return act["kind"] == "celebration" and act["team"].get("mode") == "takeover" \
+            and act["team"]["key"] not in self.takeover_off
+
+    def overrides_pending(self):
+        """The next loop item is already in FPP's one 'next' slot: a celebration of ours simply takes the slot over."""
+        if self.pending["kind"] not in ("gameday", BREAK):
+            return False
+        if any(self.wants_cut(a) for a in self.queue) or (not self.owners() and self.house_team()):
+            self.pending = None
+            return True
+        return False
+
+    def cut_loop(self, name):
+        """FPP holds our celebration as 'next'; "Next Playlist Item" ends the game-day loop item now, and FPP swaps the
+        celebration in (FPP 8.5 Playlist.cpp: NextItem stops the last lead-out item, Process() then takes the insert).
+        Only ever skips the game-day loop: a song, a countdown or another celebration always finishes."""
+        p, st = self.pending, self.status or {}
+        if not p or not p.get("cut") or st.get("status_name") != "playing":
+            return
+        if not self.current or self.current["kind"] != "gameday" or name != self.current["name"]:
+            return
+        try:
+            left = float(st.get("seconds_remaining", 0))
+        except (TypeError, ValueError):
+            return
+        if left <= CUT_MIN_LEFT or time.time() - p["sent"] < 0.2:
+            return
+        p["cut"] = False                                 # once only
+        self.log(f"cutting the loop short for {p['team']['key']} {p['event']} ({left:.0f} s saved)")
+        self.out._req("POST", "/api/command", {"command": "Next Playlist Item", "args": []})
+
     def schedule_parties(self):
+        if self.house_team():
+            return                                       # other winners celebrate after our game, never during it
         now = time.time()
         busy = [a for a in self.queue + [self.pending, self.current] if a]
         for key, p in self.parties.items():
