@@ -8,6 +8,7 @@
     "08:00",
     "00:00"
   ],
+  "quiet_windows": [["2026-12-31 23:24", "2027-01-01 00:06"]],
   "final_hold_min": 30,
   "fallback_playlists": ["Utah Game Night", "UCF Game Night"],
   "takeover_off": [],

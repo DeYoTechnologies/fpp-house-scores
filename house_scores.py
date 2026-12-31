@@ -36,6 +36,20 @@ def log(msg):
         pass
 
 
+def in_quiet_window(cfg, now=None):
+    """config "quiet_windows": [["2026-12-31 23:24", "2027-01-01 00:06"], ...] (local time). Inside one, everything
+    sports is off exactly like the status page switch; it comes back by itself when the window ends."""
+    now = now or datetime.now()
+    for w in cfg.get("quiet_windows", []):
+        try:
+            a, b = (datetime.strptime(x, "%Y-%m-%d %H:%M") for x in w)
+        except (TypeError, ValueError):
+            continue
+        if a <= now < b:
+            return True
+    return False
+
+
 RETIRED = {"iu_fb", "asu_fb"}              # past test teams: cleaned out of the saved settings
 
 
@@ -85,6 +99,8 @@ def load_cfg():
         cel[k] = v
     cfg.update(user)
     cfg["celebrations"] = cel
+    if in_quiet_window(cfg):
+        cfg["scores_on"] = False                         # in memory only: the saved switch is not touched
     return cfg
 
 
